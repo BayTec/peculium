@@ -15,14 +15,11 @@
         <span class="badge badge-danger">Overdraft</span>
         {% endif %}
       </div>
-      <p class="stat-value tabular-nums {% if calculated_balance < 0 %}amount-negative{% endif %}">
-        {{ calculated_balance|eur }}
-      </p>
-      <p class="text-xs text-muted">Calculated balance (includes archived buckets)</p>
     </div>
 
     <div class="action-row">
       <a href="{% url 'account_bucket_create' account.pk %}" class="btn btn-primary">+ Bucket</a>
+      <a href="{% url 'account_snapshot_create' account.pk %}" class="btn btn-secondary">Record actual balance</a>
       <a href="{% url 'account_rename' account.pk %}" class="btn btn-secondary">Rename</a>
       {% if account.archived %}
       <form method="post" action="{% url 'account_unarchive' account.pk %}" class="inline-form">
@@ -43,6 +40,96 @@
       {% endif %}
     </div>
   </div>
+
+  <section class="balance-summary" aria-label="Balance comparison">
+    <div class="balance-metric {% if calculated_balance < 0 %}is-negative{% endif %}">
+      <p class="eyebrow">Calculated balance</p>
+      <p class="balance-metric-value tabular-nums {% if calculated_balance < 0 %}amount-negative{% endif %}">
+        {{ calculated_balance|eur }}
+      </p>
+      <p class="balance-metric-meta">Includes archived buckets</p>
+    </div>
+
+    <div class="balance-metric {% if latest_snapshot and actual_balance < 0 %}is-negative{% endif %}">
+      <p class="eyebrow">Actual bank balance</p>
+      {% if latest_snapshot %}
+      <p class="balance-metric-value tabular-nums {% if actual_balance < 0 %}amount-negative{% endif %}">
+        {{ actual_balance|eur }}
+      </p>
+      <p class="balance-metric-meta tabular-nums">
+        as of {{ latest_snapshot.taken_at|date:"Y-m-d H:i" }} UTC{% if latest_snapshot.created_by %} · {{ latest_snapshot.created_by.username }}{% endif %}
+      </p>
+      {% else %}
+      <p class="balance-metric-value amount-neutral">—</p>
+      <p class="balance-metric-meta">No snapshot recorded</p>
+      {% endif %}
+    </div>
+
+    <div class="balance-metric {% if gap is not None %}{% if gap == 0 %}is-matched{% else %}is-gap-nonzero{% endif %}{% endif %}">
+      <p class="eyebrow">Gap (actual − calculated)</p>
+      {% if gap is not None %}
+        {% if gap == 0 %}
+        <p class="balance-metric-value tabular-nums amount-positive">{{ gap|eur }}</p>
+        <p class="balance-metric-meta">Matched</p>
+        {% elif gap > 0 %}
+        <p class="balance-metric-value tabular-nums amount-positive">{{ gap|signed_eur }}</p>
+        <p class="balance-metric-meta">Actual &gt; Calculated</p>
+        {% else %}
+        <p class="balance-metric-value tabular-nums amount-negative">{{ gap|signed_eur }}</p>
+        <p class="balance-metric-meta">Actual &lt; Calculated</p>
+        {% endif %}
+      {% else %}
+      <p class="balance-metric-value amount-neutral">—</p>
+      <p class="balance-metric-meta">Record a snapshot to compare</p>
+      {% endif %}
+    </div>
+  </section>
+
+  {% if gap is not None and gap != 0 %}
+  <section class="reconcile-panel" aria-label="Book balance adjustment">
+    <div class="reconcile-panel-header">
+      <div>
+        <h2 class="reconcile-panel-title">Reconcile {{ gap|signed_eur }} balance gap</h2>
+        <p class="reconcile-panel-text">
+          Saving a snapshot never changes your ledger automatically. Close this gap by posting an explicit external adjustment entry into a bucket.
+        </p>
+      </div>
+    </div>
+
+    {% if active_buckets and adjustment_form %}
+    <form method="post" action="{% url 'account_adjust_gap' account.pk %}">
+      {% csrf_token %}
+      {{ adjustment_form.expected_gap }}
+      <div class="reconcile-form-grid">
+        <div class="form-field">
+          <label for="{{ adjustment_form.bucket.id_for_label }}" class="form-label">{{ adjustment_form.bucket.label }}</label>
+          {{ adjustment_form.bucket }}
+        </div>
+        <div class="form-field">
+          <label for="{{ adjustment_form.label.id_for_label }}" class="form-label">{{ adjustment_form.label.label }}</label>
+          {{ adjustment_form.label }}
+        </div>
+        <div class="form-field">
+          <label for="{{ adjustment_form.date.id_for_label }}" class="form-label">{{ adjustment_form.date.label }}</label>
+          {{ adjustment_form.date }}
+        </div>
+        <div class="form-field">
+          <label for="{{ adjustment_form.note.id_for_label }}" class="form-label">{{ adjustment_form.note.label }}</label>
+          {{ adjustment_form.note }}
+        </div>
+      </div>
+      <div class="reconcile-form-actions">
+        <button type="submit" class="btn btn-primary">Book Adjustment ({{ gap|signed_eur }})</button>
+      </div>
+    </form>
+    {% else %}
+    <div class="reconcile-form-actions">
+      <p class="reconcile-panel-text">Create an active bucket in this account before booking a balance adjustment.</p>
+      <a href="{% url 'account_bucket_create' account.pk %}" class="btn btn-secondary btn-sm">+ Add bucket</a>
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
 
   {% if warnings %}
   <div class="alert alert-danger" role="alert">
@@ -92,6 +179,95 @@
     </div>
     {% else %}
     <p class="card-empty">No buckets in this account yet. Create a bucket before recording transactions.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-header">
+      <div class="gap-inline">
+        <h2 class="card-title">Balance snapshots</h2>
+        {% if snapshot_count %}
+        <span class="badge badge-neutral">{{ snapshot_count }}</span>
+        {% endif %}
+      </div>
+      <div class="action-row text-sm">
+        <a href="{% url 'account_snapshot_create' account.pk %}" class="link-primary">+ Record snapshot</a>
+        {% if snapshot_count %}
+        <a href="{% url 'account_snapshots' account.pk %}" class="link-muted">View full history</a>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if recent_snapshots %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Taken at (UTC)</th>
+            <th class="text-right">Actual balance</th>
+            <th class="text-right col-hide-sm">Change</th>
+            <th class="col-hide-sm">Note / By</th>
+            <th class="text-right">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for snap in recent_snapshots %}
+          <tr>
+            <td class="nowrap tabular-nums text-muted">
+              <div class="gap-inline">
+                <span>{{ snap.taken_at|date:"Y-m-d H:i" }}</span>
+                {% if snap.is_latest %}
+                <span class="badge badge-success badge-sm">Current</span>
+                {% endif %}
+              </div>
+            </td>
+            <td class="text-right nowrap font-semibold tabular-nums {% if snap.actual_balance < 0 %}amount-negative{% endif %}">
+              {{ snap.actual_balance|eur }}
+            </td>
+            <td class="text-right nowrap tabular-nums col-hide-sm {% if snap.delta_from_previous is None %}text-muted{% elif snap.delta_from_previous > 0 %}amount-positive{% elif snap.delta_from_previous < 0 %}amount-negative{% else %}amount-neutral{% endif %}">
+              {% if snap.delta_from_previous is None %}
+                <span class="text-xs">Initial</span>
+              {% else %}
+                {{ snap.delta_from_previous|signed_eur }}
+              {% endif %}
+            </td>
+            <td class="col-hide-sm">
+              {% if snap.note %}
+              <p class="entry-title">{{ snap.note }}</p>
+              {% else %}
+              <p class="text-xs text-muted">—</p>
+              {% endif %}
+              <p class="entry-audit">{% if snap.created_by %}by {{ snap.created_by.username }}{% endif %}</p>
+            </td>
+            <td class="text-right nowrap">
+              <div class="inline-actions">
+                {% if snap.is_latest %}
+                <form method="post" action="{% url 'account_snapshot_delete' account.pk snap.id %}" class="inline-form" onsubmit="return confirm('Roll back the current balance snapshot?');">
+                  {% csrf_token %}
+                  <input type="hidden" name="next" value="{% url 'account_detail' account.pk %}">
+                  <button type="submit" class="btn btn-danger btn-sm">Roll back</button>
+                </form>
+                {% else %}
+                <form method="post" action="{% url 'account_snapshot_revert' account.pk snap.id %}" class="inline-form">
+                  {% csrf_token %}
+                  <input type="hidden" name="next" value="{% url 'account_detail' account.pk %}">
+                  <button type="submit" class="btn btn-secondary btn-sm">Restore</button>
+                </form>
+                <form method="post" action="{% url 'account_snapshot_delete' account.pk snap.id %}" class="inline-form" onsubmit="return confirm('Delete this balance snapshot from history?');">
+                  {% csrf_token %}
+                  <input type="hidden" name="next" value="{% url 'account_detail' account.pk %}">
+                  <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+                </form>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="card-empty">No actual balance snapshots recorded yet. Saving a snapshot never changes your ledger.</p>
     {% endif %}
   </section>
 

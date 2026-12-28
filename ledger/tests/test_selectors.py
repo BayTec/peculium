@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
 
@@ -155,3 +155,76 @@ class SelectorReadModelTests(TestCase):
             selectors.transfer_read_model("not-a-uuid")
         with self.assertRaises(ValidationError):
             selectors.transfer_read_model(uuid4())
+
+    def test_dashboard_and_account_read_models_expose_snapshots_and_gaps(self):
+        t1 = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+        t2 = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
+        services.record_bank_balance_snapshot(
+            account=self.checking, actual_balance=Decimal("50.00"), taken_at=t1, actor=self.user
+        )
+        latest_checking = services.record_bank_balance_snapshot(
+            account=self.checking, actual_balance=Decimal("45.25"), taken_at=t2, actor=self.user
+        )
+        latest_same_time = services.record_bank_balance_snapshot(
+            account=self.checking, actual_balance=Decimal("42.00"), taken_at=t2, actor=self.user
+        )
+        services.record_bank_balance_snapshot(
+            account=self.savings, actual_balance=Decimal("25.00"), taken_at=t1, actor=self.user
+        )
+        services.archive_account(self.savings)
+
+        # Tie-breaking uses (-taken_at, -pk).
+        self.assertGreater(latest_same_time.pk, latest_checking.pk)
+
+        model = selectors.dashboard_read_model()
+        active_by_name = {a["name"]: a for a in model["active_accounts"]}
+        archived_by_name = {a["name"]: a for a in model["archived_accounts"]}
+
+        checking_item = active_by_name["Checking"]
+        self.assertEqual(checking_item["latest_snapshot"], latest_same_time)
+        self.assertEqual(checking_item["actual_balance"], Decimal("42.00"))
+        # Checking calculated = 40.00 -> gap = 42.00 - 40.00 = 2.00
+        self.assertEqual(checking_item["gap"], Decimal("2.00"))
+
+        empty_item = active_by_name["Empty"]
+        self.assertIsNone(empty_item["latest_snapshot"])
+        self.assertIsNone(empty_item["actual_balance"])
+        self.assertIsNone(empty_item["gap"])
+
+        savings_item = archived_by_name["Savings"]
+        self.assertEqual(savings_item["actual_balance"], Decimal("25.00"))
+        self.assertEqual(savings_item["gap"], Decimal("0.00"))
+
+        account_model = selectors.account_read_model(self.checking)
+        self.assertEqual(account_model["latest_snapshot"], latest_same_time)
+
+    def test_account_snapshot_history_returns_newest_first_with_deltas(self):
+        self.assertEqual(selectors.account_snapshot_history(self.empty_account), [])
+
+        t1 = datetime(2026, 12, 1, 8, 0, tzinfo=timezone.utc)
+        t2 = datetime(2026, 12, 2, 8, 0, tzinfo=timezone.utc)
+        t3 = datetime(2026, 12, 2, 8, 0, tzinfo=timezone.utc)
+        s1 = services.record_bank_balance_snapshot(
+            account=self.checking, actual_balance=Decimal("100.00"), taken_at=t1, note="First"
+        )
+        s2 = services.record_bank_balance_snapshot(
+            account=self.checking, actual_balance=Decimal("85.50"), taken_at=t2, note="Second"
+        )
+        s3 = services.record_bank_balance_snapshot(
+            account=self.checking, actual_balance=Decimal("90.00"), taken_at=t3, note="Third"
+        )
+
+        history = selectors.account_snapshot_history(self.checking)
+        self.assertEqual([row["id"] for row in history], [s3.pk, s2.pk, s1.pk])
+
+        self.assertTrue(history[0]["is_latest"])
+        self.assertEqual(history[0]["previous_actual_balance"], Decimal("85.50"))
+        self.assertEqual(history[0]["delta_from_previous"], Decimal("4.50"))
+
+        self.assertFalse(history[1]["is_latest"])
+        self.assertEqual(history[1]["previous_actual_balance"], Decimal("100.00"))
+        self.assertEqual(history[1]["delta_from_previous"], Decimal("-14.50"))
+
+        self.assertFalse(history[2]["is_latest"])
+        self.assertIsNone(history[2]["previous_actual_balance"])
+        self.assertIsNone(history[2]["delta_from_previous"])

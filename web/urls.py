@@ -33,6 +33,27 @@ urlpatterns = [
     path("accounts/<int:pk>/archive/", views.account_archive_view, name="account_archive"),
     path("accounts/<int:pk>/unarchive/", views.account_unarchive_view, name="account_unarchive"),
     path("accounts/<int:pk>/delete/", views.account_delete_view, name="account_delete"),
+    path("accounts/<int:pk>/snapshots/", views.account_snapshots_view, name="account_snapshots"),
+    path(
+        "accounts/<int:pk>/snapshots/new/",
+        views.account_snapshot_create_view,
+        name="account_snapshot_create",
+    ),
+    path(
+        "accounts/<int:account_pk>/snapshots/<int:snapshot_pk>/delete/",
+        views.account_snapshot_delete_view,
+        name="account_snapshot_delete",
+    ),
+    path(
+        "accounts/<int:account_pk>/snapshots/<int:snapshot_pk>/revert/",
+        views.account_snapshot_revert_view,
+        name="account_snapshot_revert",
+    ),
+    path(
+        "accounts/<int:pk>/adjust-gap/",
+        views.account_adjust_gap_view,
+        name="account_adjust_gap",
+    ),
     path(
         "accounts/<int:account_pk>/buckets/new/",
         views.bucket_create_view,

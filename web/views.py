@@ -1,3 +1,4 @@
+from decimal import Decimal
 from functools import wraps
 from urllib.parse import urlencode
 
@@ -14,11 +15,13 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods, require_POST
 
 from ledger import selectors, services
-from ledger.models import BankAccount, Bucket, LedgerEntry
+from ledger.models import ActualBankBalanceSnapshot, BankAccount, Bucket, LedgerEntry
 from web.forms import (
     AccountForm,
+    BankBalanceSnapshotForm,
     BucketForm,
     ExternalTransactionForm,
+    GapAdjustmentForm,
     HouseholdUserCreateForm,
     HouseholdUserPasswordForm,
     SetupAdminForm,
@@ -26,6 +29,7 @@ from web.forms import (
     format_amount_input,
 )
 from web.models import SetupAlreadyCompleted, complete_initial_setup, is_setup_complete
+from web.templatetags.money import signed_eur
 
 User = get_user_model()
 
@@ -75,6 +79,16 @@ def _attach_validation_errors(form, exc):
     else:
         for msg in exc.messages:
             form.add_error(None, msg)
+
+
+def _safe_redirect(request, next_url, fallback_name, **fallback_kwargs):
+    if next_url and url_has_allowed_host_and_scheme(
+        url=next_url,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return redirect(next_url)
+    return redirect(fallback_name, **fallback_kwargs)
 
 
 # --- Setup & Auth ---
@@ -303,12 +317,31 @@ def account_detail_view(request, pk):
             active_buckets.append(item)
 
     history_rows = selectors.account_history_rows(account)
+    latest_snapshot = selectors.account_latest_snapshot(account)
+    actual_balance = (
+        latest_snapshot.actual_balance if latest_snapshot is not None else None
+    )
+    gap = actual_balance - calculated if actual_balance is not None else None
+    snapshot_history = selectors.account_snapshot_history(account)
+    adjustment_form = None
+    if gap is not None and gap != Decimal("0.00"):
+        adjustment_form = GapAdjustmentForm(
+            account=account,
+            initial={"expected_gap": f"{gap:.2f}"},
+        )
+
     return render(
         request,
         "web/account_detail.html",
         {
             "account": account,
             "calculated_balance": calculated,
+            "latest_snapshot": latest_snapshot,
+            "actual_balance": actual_balance,
+            "gap": gap,
+            "recent_snapshots": snapshot_history[:5],
+            "snapshot_count": len(snapshot_history),
+            "adjustment_form": adjustment_form,
             "warnings": warnings,
             "can_delete": selectors.can_delete_account(account),
             "active_buckets": active_buckets,
@@ -376,6 +409,149 @@ def account_delete_view(request, pk):
         return redirect("account_detail", pk=account.pk)
     messages.success(request, f"Account '{name}' deleted.")
     return redirect("dashboard")
+
+
+# --- Bank Balance Snapshots & Gap Reconciliation ---
+
+@household_login_required
+@require_http_methods(["GET", "POST"])
+def account_snapshot_create_view(request, pk):
+    account = get_object_or_404(BankAccount, pk=pk)
+    calculated = selectors.account_calculated_balance(account, currency=account.currency)
+    latest_snapshot = selectors.account_latest_snapshot(account)
+    next_url = request.POST.get("next") or request.GET.get("next") or ""
+
+    if request.method == "POST":
+        form = BankBalanceSnapshotForm(request.POST)
+        if form.is_valid():
+            try:
+                services.record_bank_balance_snapshot(
+                    account=account,
+                    actual_balance=form.cleaned_data["actual_balance"],
+                    taken_at=form.cleaned_data["taken_at"],
+                    note=form.cleaned_data["note"],
+                    actor=request.user,
+                )
+            except ValidationError as exc:
+                _attach_validation_errors(form, exc)
+            else:
+                messages.success(request, "Actual bank balance snapshot recorded.")
+                return _safe_redirect(
+                    request, next_url, "account_detail", pk=account.pk
+                )
+    else:
+        form = BankBalanceSnapshotForm()
+
+    return render(
+        request,
+        "web/snapshot_form.html",
+        {
+            "account": account,
+            "form": form,
+            "calculated_balance": calculated,
+            "latest_snapshot": latest_snapshot,
+            "next": next_url,
+        },
+    )
+
+
+@household_login_required
+@require_http_methods(["GET"])
+def account_snapshots_view(request, pk):
+    account = get_object_or_404(BankAccount, pk=pk)
+    calculated = selectors.account_calculated_balance(account, currency=account.currency)
+    latest_snapshot = selectors.account_latest_snapshot(account)
+    actual_balance = (
+        latest_snapshot.actual_balance if latest_snapshot is not None else None
+    )
+    gap = actual_balance - calculated if actual_balance is not None else None
+    snapshots = selectors.account_snapshot_history(account)
+    return render(
+        request,
+        "web/account_snapshots.html",
+        {
+            "account": account,
+            "calculated_balance": calculated,
+            "latest_snapshot": latest_snapshot,
+            "actual_balance": actual_balance,
+            "gap": gap,
+            "snapshots": snapshots,
+        },
+    )
+
+
+@household_login_required
+@require_POST
+def account_snapshot_delete_view(request, account_pk, snapshot_pk):
+    snapshot = get_object_or_404(
+        ActualBankBalanceSnapshot,
+        pk=snapshot_pk,
+        bank_account_id=account_pk,
+    )
+    latest = selectors.account_latest_snapshot(snapshot.bank_account)
+    was_latest = latest is not None and latest.pk == snapshot.pk
+    services.delete_bank_balance_snapshot(snapshot)
+    if was_latest:
+        messages.success(request, "Latest balance snapshot rolled back.")
+    else:
+        messages.success(request, "Balance snapshot deleted.")
+    return _safe_redirect(
+        request,
+        request.POST.get("next") or "",
+        "account_detail",
+        pk=account_pk,
+    )
+
+
+@household_login_required
+@require_POST
+def account_snapshot_revert_view(request, account_pk, snapshot_pk):
+    snapshot = get_object_or_404(
+        ActualBankBalanceSnapshot.objects.select_related("bank_account"),
+        pk=snapshot_pk,
+        bank_account_id=account_pk,
+    )
+    services.revert_to_bank_balance_snapshot(snapshot, actor=request.user)
+    messages.success(request, "Reverted actual bank balance to snapshot value.")
+    return _safe_redirect(
+        request,
+        request.POST.get("next") or "",
+        "account_snapshots",
+        pk=account_pk,
+    )
+
+
+@household_login_required
+@require_POST
+def account_adjust_gap_view(request, pk):
+    account = get_object_or_404(BankAccount, pk=pk)
+    form = GapAdjustmentForm(request.POST, account=account)
+    if not form.is_valid():
+        error_messages = []
+        for field_errors in form.errors.values():
+            error_messages.extend(field_errors)
+        messages.error(request, " ".join(error_messages) or "Invalid adjustment request.")
+        return redirect("account_detail", pk=account.pk)
+
+    try:
+        entry = services.book_balance_gap_adjustment(
+            account=account,
+            bucket=form.cleaned_data["bucket"],
+            label=form.cleaned_data["label"],
+            date=form.cleaned_data["date"],
+            note=form.cleaned_data["note"],
+            expected_gap=form.cleaned_data["expected_gap"],
+            actor=request.user,
+        )
+    except ValidationError as exc:
+        messages.error(request, " ".join(exc.messages))
+        return redirect("account_detail", pk=account.pk)
+
+    messages.success(
+        request,
+        f"Adjustment booked into '{entry.bucket.name}' ({signed_eur(entry.amount)}).",
+    )
+    return redirect("account_detail", pk=account.pk)
 
 
 # --- Buckets ---

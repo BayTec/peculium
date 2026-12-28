@@ -2,7 +2,7 @@
 
 A household-oriented bank, money, and budget manager. Budgets are virtual **buckets** belonging to actual bank accounts, tracked in one signed ledger (positive incoming, negative outgoing) where only external transactions change the total money in the system.
 
-**Status: pre-alpha (`0.1.0`).** Milestone 1 is complete with the `web/` UI, first-run household setup/auth, and Horreum-style Docker Compose deployment. See [docs/ROADMAP.md](docs/ROADMAP.md) for upcoming milestones.
+**Status: pre-alpha (`0.2.0`).** Milestone 2 is complete with actual bank balance snapshots, history/rollback/revert, and gap adjustment on top of the `web/` UI, first-run household setup/auth, and Horreum-style Docker Compose deployment. See [docs/ROADMAP.md](docs/ROADMAP.md) for upcoming milestones.
 
 ## Stack
 

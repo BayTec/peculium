@@ -164,6 +164,7 @@ input[type="text"],
 input[type="email"],
 input[type="password"],
 input[type="date"],
+input[type="datetime-local"],
 select,
 textarea {
   display: block;
@@ -187,6 +188,7 @@ input[type="text"]:focus,
 input[type="email"]:focus,
 input[type="password"]:focus,
 input[type="date"]:focus,
+input[type="datetime-local"]:focus,
 select:focus,
 textarea:focus {
   outline: none;
@@ -1170,6 +1172,154 @@ input[type="checkbox"] {
   margin-left: 0.25rem;
 }
 
+/* Balance reconciliation & snapshots */
+
+.balance-summary {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+}
+
+.balance-metric {
+  padding: 1rem 1.25rem;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+  min-width: 0;
+}
+
+.balance-metric.is-negative {
+  border-color: var(--danger-border);
+}
+
+.balance-metric.is-gap-nonzero {
+  border-color: var(--warning-soft-border);
+}
+
+.balance-metric.is-matched {
+  border-color: var(--primary-soft-border);
+}
+
+.balance-metric-value {
+  margin-top: 0.25rem;
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.balance-metric-meta {
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.account-card-reconciliation {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.375rem;
+  margin-top: 0.875rem;
+  padding: 0.625rem 0.75rem;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.reconciliation-item {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.reconciliation-label {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.reconciliation-value {
+  margin-top: 0.125rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.reconciliation-sub {
+  font-size: 0.6875rem;
+  color: var(--text-muted);
+}
+
+.reconcile-panel {
+  padding: 1.25rem;
+  background-color: var(--warning-soft);
+  border: 1px solid var(--warning-soft-border);
+  border-radius: var(--radius-lg);
+}
+
+.reconcile-panel-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.reconcile-panel-title {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--warning-soft-text);
+}
+
+.reconcile-panel-text {
+  margin-top: 0.25rem;
+  font-size: 0.875rem;
+  color: var(--warning-soft-text);
+}
+
+.reconcile-form-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.reconcile-panel .form-label {
+  color: var(--warning-soft-text);
+}
+
+.reconcile-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.875rem;
+}
+
+.snapshot-ref {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+  padding: 0.875rem 1rem;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.snapshot-ref-value {
+  margin-top: 0.125rem;
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.snapshot-ref-meta {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
 /* Responsive breakpoints */
 
 @media (min-width: 640px) {
@@ -1208,6 +1358,22 @@ input[type="checkbox"] {
   .col-hide-sm {
     display: table-cell;
   }
+
+  .balance-summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .reconciliation-value {
+    font-size: 0.875rem;
+  }
+
+  .reconcile-form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .snapshot-ref {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (min-width: 768px) {
@@ -1223,5 +1389,11 @@ input[type="checkbox"] {
 
   .account-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 960px) {
+  .reconcile-form-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }

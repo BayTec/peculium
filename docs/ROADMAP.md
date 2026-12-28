@@ -6,19 +6,19 @@ Milestones are numbered starting at **Milestone 1** and map directly to pre-1.0 
 
 All requirements, invariants, and build details are defined in [SPEC.md](SPEC.md).
 
-## Current Status (`0.1.0`)
+## Current Status (`0.2.0`)
 
-Milestone 1 (`0.1.0`) is complete with the `ledger/` domain core, `web/` UI, household auth, and Horreum-style Docker Compose deployment:
+Milestone 2 (`0.2.0`) is complete with actual bank balance snapshots, history/rollback/revert, and one-click gap adjustment on top of the `ledger/` domain core, `web/` UI, household auth, and Horreum-style Docker Compose deployment:
 - `BankAccount`, `Bucket` (no forced `Unallocated/Available` bucket), signed `LedgerEntry` (`date`, `label`, `note`, `transfer_group`, `created_by`, `updated_by`, `updated_at`), `ActualBankBalanceSnapshot` (`note`, `created_by`), and `DisplayTimezonePreference`.
-- Services for account/bucket rename, archive/unarchive, empty-delete; external entry CRUD; atomic 2-leg bucket-to-bucket transfer create/update/delete; snapshot create/delete (rollback).
-- Currency-scoped selectors (including `actual_balance`, `gap`, and negative-balance warnings), UTC display-timezone helpers, and `audit_invariants`.
-- `web/` UI with first-run household setup, login/logout, admin household user management, dashboard, and account/bucket/transaction/transfer CRUD.
+- Services for account/bucket rename, archive/unarchive, empty-delete; external entry CRUD; atomic 2-leg bucket-to-bucket transfer create/update/delete; snapshot create/delete (rollback)/revert; and guarded `book_balance_gap_adjustment`.
+- Currency-scoped selectors (including `latest_snapshot`, `actual_balance`, `gap`, `account_snapshot_history`, and negative-balance warnings), UTC display-timezone helpers, and `audit_invariants` covering both ledger entries and snapshots.
+- `web/` UI with first-run household setup, login/logout, admin household user management, dashboard, account/bucket/transaction/transfer CRUD, side-by-side Actual vs. Calculated + Gap comparison, snapshot history/rollback/revert, and inline gap adjustment.
 
 | Milestone | Version | Status | Focus |
 | --- | --- | --- | --- |
 | **Milestone 1** | `0.1.0` | **Done** | Web UI, household setup/auth & Horreum-style Docker Compose |
-| **Milestone 2** | `0.2.0` | **Next** | Actual bank balance snapshots, history/rollback & gap adjustment |
-| **Milestone 3** | `0.3.0` | Planned | Recurring transactions (external & transfers) & on-demand templates |
+| **Milestone 2** | `0.2.0` | **Done** | Actual bank balance snapshots, history/rollback & gap adjustment |
+| **Milestone 3** | `0.3.0` | **Next** | Recurring transactions (external & transfers) & on-demand templates |
 | **Milestone 4** | `0.4.0` | Planned | Budget insights, spending trends & search/filtering |
 | **Milestone 5** | `0.5.0` | Planned | Installable PWA & mobile polish |
 | **Milestone 6** | `0.6.0` | Planned | Backups, exports, CI & public repo prep |

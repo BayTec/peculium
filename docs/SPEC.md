@@ -1,6 +1,6 @@
 # Peculium Specification
 
-Status: **pre-alpha (`0.1.0`)**. Milestone 1 (`0.1.0`) is complete with the `ledger/` domain core, `web/` UI, household auth, and Horreum-style Docker Compose deployment. **Milestone 2 (`0.2.0`)** is next. See [ROADMAP.md](ROADMAP.md) for sequencing, versioning, and the end-of-milestone checklist.
+Status: **pre-alpha (`0.2.0`)**. Milestone 2 (`0.2.0`) is complete with actual bank balance snapshots, history/rollback/revert, and gap adjustment on top of the `ledger/` domain core, `web/` UI, household auth, and Horreum-style Docker Compose deployment. **Milestone 3 (`0.3.0`)** is next. See [ROADMAP.md](ROADMAP.md) for sequencing, versioning, and the end-of-milestone checklist.
 
 ## 1. Household, Accounts & Buckets
 

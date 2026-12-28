@@ -45,9 +45,43 @@ def account_calculated_balance(account, *, currency="EUR"):
 def account_latest_snapshot(account):
     return (
         ActualBankBalanceSnapshot.objects.filter(bank_account=account)
+        .select_related("created_by")
         .order_by("-taken_at", "-pk")
         .first()
     )
+
+
+def account_snapshot_history(account):
+    snapshots = list(
+        ActualBankBalanceSnapshot.objects.filter(bank_account=account)
+        .select_related("created_by")
+        .order_by("-taken_at", "-pk")
+    )
+    rows = []
+    for idx, snap in enumerate(snapshots):
+        prev = snapshots[idx + 1] if idx + 1 < len(snapshots) else None
+        previous_actual_balance = prev.actual_balance if prev is not None else None
+        delta_from_previous = (
+            snap.actual_balance - previous_actual_balance
+            if previous_actual_balance is not None
+            else None
+        )
+        rows.append(
+            {
+                "snapshot": snap,
+                "id": snap.pk,
+                "actual_balance": snap.actual_balance,
+                "currency": snap.currency,
+                "taken_at": snap.taken_at,
+                "note": snap.note,
+                "created_by": snap.created_by,
+                "created_at": snap.created_at,
+                "is_latest": idx == 0,
+                "previous_actual_balance": previous_actual_balance,
+                "delta_from_previous": delta_from_previous,
+            }
+        )
+    return rows
 
 
 def system_total(*, currency="EUR"):
@@ -99,6 +133,7 @@ def account_read_model(account, *, currency="EUR"):
         "currency": currency,
         "archived": account.archived,
         "calculated_balance": calculated,
+        "latest_snapshot": snapshot,
         "actual_balance": actual,
         "gap": gap,
         "warnings": warnings,
@@ -135,11 +170,14 @@ def dashboard_read_model(*, currency="EUR"):
         .values_list("bucket__bank_account_id", flat=True)
         .distinct()
     )
-    accounts_with_snapshots = set(
+    latest_snapshot_by_account = {}
+    for snap in (
         ActualBankBalanceSnapshot.objects.filter(bank_account__currency=currency)
-        .values_list("bank_account_id", flat=True)
-        .distinct()
-    )
+        .select_related("created_by")
+        .order_by("-taken_at", "-pk")
+    ):
+        latest_snapshot_by_account.setdefault(snap.bank_account_id, snap)
+    accounts_with_snapshots = set(latest_snapshot_by_account.keys())
     buckets_with_entries = set(bucket_totals.keys())
 
     buckets_by_account = defaultdict(list)
@@ -183,12 +221,21 @@ def dashboard_read_model(*, currency="EUR"):
             else:
                 active_buckets.append(item)
 
+        latest_snapshot = latest_snapshot_by_account.get(account.pk)
+        actual_balance = (
+            latest_snapshot.actual_balance if latest_snapshot is not None else None
+        )
+        gap = actual_balance - calculated if actual_balance is not None else None
+
         account_item = {
             "account": account,
             "id": account.pk,
             "name": account.name,
             "archived": account.archived,
             "calculated_balance": calculated,
+            "latest_snapshot": latest_snapshot,
+            "actual_balance": actual_balance,
+            "gap": gap,
             "warnings": account_warnings,
             "can_delete": (
                 account.pk not in accounts_with_entries

@@ -2,7 +2,18 @@
 
 All notable changes to Peculium are documented in this file.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-28
+
+Milestone 2: Actual Bank Balance Snapshots & Gap Reconciliation.
+
+### Added
+- `ledger.services.book_balance_gap_adjustment` (with same-account bucket, snapshot-existence, nonzero-gap, and stale-`expected_gap` guards) and `ledger.services.revert_to_bank_balance_snapshot` (creates a new UTC snapshot without mutating the ledger).
+- `ledger.selectors.account_snapshot_history` (newest-first with `is_latest`, `previous_actual_balance`, and `delta_from_previous`), `latest_snapshot` on `account_read_model`, and single-query `latest_snapshot` / `actual_balance` / `gap` fields on `dashboard_read_model` for active and archived accounts.
+- `ActualBankBalanceSnapshot` validation (amount precision/finiteness allowing zero and negative, EUR currency, and account currency match) in `ledger.invariants.find_invariant_violations` (`audit_invariants`).
+- `EuroAmountField` `allow_zero`/`allow_negative` flags, `BankBalanceSnapshotForm`, and `GapAdjustmentForm` in `web/forms.py`.
+- Snapshot and reconciliation routes/views (`/accounts/<pk>/snapshots/`, `/accounts/<pk>/snapshots/new/`, `/accounts/<account_pk>/snapshots/<snapshot_pk>/delete/`, `/accounts/<account_pk>/snapshots/<snapshot_pk>/revert/`, `/accounts/<pk>/adjust-gap/`), scoped to the owning account and protected by login and POST-only mutations.
+- Side-by-side **Calculated / Actual / Gap** displays on the dashboard and account detail pages, inline **Book Adjustment** panel when a nonzero gap exists, `snapshot_form.html`, `account_snapshots.html`, and matching light/dark CSS classes in `web/static/css/peculium.css`.
+- Ledger unit tests and web integration tests covering snapshot creation, negative/zero balances, non-mutation of ledger totals, rollback/revert, cross-account isolation, stale/zero gap rejection, and invariant audits.
 
 ### Changed
 - Removed Tailwind CSS (`web/static_src/input.css`) in favor of a single hand-written stylesheet (`web/static/css/peculium.css`) using CSS custom properties (`:root`) and `@media (prefers-color-scheme: dark)` with semantic classes across all `web/` templates (zero external build toolchains).

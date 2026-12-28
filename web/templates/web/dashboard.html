@@ -63,6 +63,44 @@
           </p>
         </div>
 
+        <div class="account-card-reconciliation">
+          <div class="reconciliation-item">
+            <span class="reconciliation-label">Calculated</span>
+            <span class="reconciliation-value tabular-nums {% if item.calculated_balance < 0 %}amount-negative{% endif %}">
+              {{ item.calculated_balance|eur }}
+            </span>
+          </div>
+          <div class="reconciliation-item">
+            <span class="reconciliation-label">Actual</span>
+            {% if item.latest_snapshot %}
+            <span class="reconciliation-value tabular-nums {% if item.actual_balance < 0 %}amount-negative{% endif %}">
+              {{ item.actual_balance|eur }}
+            </span>
+            <span class="reconciliation-sub tabular-nums">{{ item.latest_snapshot.taken_at|date:"Y-m-d H:i" }} UTC</span>
+            {% else %}
+            <span class="reconciliation-value amount-neutral">—</span>
+            <span class="reconciliation-sub">No snapshot</span>
+            {% endif %}
+          </div>
+          <div class="reconciliation-item">
+            <span class="reconciliation-label">Gap</span>
+            {% if item.gap is not None %}
+              {% if item.gap == 0 %}
+              <span class="reconciliation-value tabular-nums amount-positive">{{ item.gap|eur }}</span>
+              <span class="reconciliation-sub">Matched</span>
+              {% elif item.gap > 0 %}
+              <span class="reconciliation-value tabular-nums amount-positive">{{ item.gap|signed_eur }}</span>
+              <span class="reconciliation-sub">Actual higher</span>
+              {% else %}
+              <span class="reconciliation-value tabular-nums amount-negative">{{ item.gap|signed_eur }}</span>
+              <span class="reconciliation-sub">Actual lower</span>
+              {% endif %}
+            {% else %}
+            <span class="reconciliation-value amount-neutral">—</span>
+            {% endif %}
+          </div>
+        </div>
+
         <div class="account-card-body">
           {% for bucket in item.active_buckets %}
           <a href="{% url 'bucket_detail' bucket.id %}" class="bucket-row">
@@ -90,6 +128,7 @@
         <div class="account-card-footer">
           <a href="{% url 'account_detail' item.id %}" class="link-primary">Open account</a>
           <a href="{% url 'account_bucket_create' item.id %}" class="link-muted">+ Bucket</a>
+          <a href="{% url 'account_snapshot_create' item.id %}" class="link-muted">+ Snapshot</a>
         </div>
       </article>
       {% endfor %}
@@ -114,6 +153,9 @@
         <div class="gap-inline">
           <span class="font-medium text-secondary truncate">{{ item.name }}</span>
           <span class="badge badge-neutral">Archived</span>
+          {% if item.gap is not None and item.gap != 0 %}
+          <span class="badge badge-warning badge-sm tabular-nums">Gap {{ item.gap|signed_eur }}</span>
+          {% endif %}
         </div>
         <span class="tabular-nums font-semibold {% if item.calculated_balance < 0 %}amount-negative{% else %}text-secondary{% endif %}">
           {{ item.calculated_balance|eur }}

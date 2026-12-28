@@ -1,3 +1,4 @@
+from datetime import timezone as datetime_timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -410,6 +411,73 @@ def delete_bank_balance_snapshot(snapshot):
     snapshot.delete()
 
 
+@transaction.atomic
+def revert_to_bank_balance_snapshot(snapshot, *, note="", actor=None):
+    snapshot = _require_saved_snapshot(snapshot)
+    note = validate_note(note)
+    if not note:
+        ts = snapshot.taken_at.astimezone(datetime_timezone.utc).strftime(
+            "%Y-%m-%d %H:%M UTC"
+        )
+        note = f"Reverted to snapshot from {ts}"
+    return record_bank_balance_snapshot(
+        account=snapshot.bank_account,
+        actual_balance=snapshot.actual_balance,
+        note=note,
+        currency=snapshot.currency,
+        actor=actor,
+    )
+
+
+@transaction.atomic
+def book_balance_gap_adjustment(
+    *,
+    account,
+    bucket,
+    label="Balance adjustment",
+    date=None,
+    note="",
+    expected_gap=None,
+    actor=None,
+):
+    account = _require_saved_account(account, field="account")
+    bucket = _require_saved_bucket(bucket, field="bucket")
+    if bucket.bank_account_id != account.pk:
+        raise ValidationError(
+            {"bucket": "Adjustment bucket must belong to the selected bank account."}
+        )
+    snapshot = selectors.account_latest_snapshot(account)
+    if snapshot is None:
+        raise ValidationError(
+            {"account": "Record an actual bank balance snapshot before booking an adjustment."}
+        )
+    calculated = selectors.account_calculated_balance(account, currency=account.currency)
+    gap = snapshot.actual_balance - calculated
+    if expected_gap is not None:
+        expected_gap = validate_amount(expected_gap, field="expected_gap", allow_zero=True)
+        if gap != expected_gap:
+            raise ValidationError(
+                {
+                    "expected_gap": (
+                        "The balance gap has changed since this page loaded. "
+                        "Please review the updated gap and try again."
+                    )
+                }
+            )
+    if gap == Decimal("0.00"):
+        raise ValidationError(
+            {"account": "This account already matches its latest actual bank balance."}
+        )
+    return record_external_entry(
+        bucket=bucket,
+        amount=gap,
+        label=label,
+        date=date,
+        note=note,
+        actor=actor,
+    )
+
+
 # --- Selector & timezone facades ---
 
 def bucket_balance(bucket, *, currency="EUR"):
@@ -422,6 +490,10 @@ def account_calculated_balance(account, *, currency="EUR"):
 
 def account_latest_snapshot(account):
     return selectors.account_latest_snapshot(account)
+
+
+def account_snapshot_history(account):
+    return selectors.account_snapshot_history(account)
 
 
 def system_total(*, currency="EUR"):

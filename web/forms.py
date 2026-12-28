@@ -1,4 +1,5 @@
 import re
+from datetime import timezone as datetime_timezone
 from decimal import Decimal, InvalidOperation
 
 from django import forms
@@ -12,6 +13,7 @@ from ledger.models import BankAccount, Bucket
 from ledger.validations import (
     MONEY_MAX_DIGITS,
     MONEY_QUANTUM,
+    validate_amount,
     validate_label,
     validate_name,
     validate_note,
@@ -22,7 +24,7 @@ User = get_user_model()
 _SIMPLE_DECIMAL_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
 
 
-def _parse_euro_decimal(raw):
+def _parse_euro_decimal(raw, *, allow_zero=False, allow_negative=False):
     if not isinstance(raw, str):
         raise ValidationError("Enter a valid EUR amount.")
     text = raw.strip().replace("€", "").replace("\u00a0", "").replace(" ", "")
@@ -71,13 +73,19 @@ def _parse_euro_decimal(raw):
         raise ValidationError("Amount is outside the supported range.") from exc
     if len(normalized.as_tuple().digits) > MONEY_MAX_DIGITS:
         raise ValidationError("Amount exceeds the supported range.")
-    if normalized <= 0:
+    if not allow_zero and not allow_negative and normalized <= 0:
+        raise ValidationError("Amount must be greater than zero.")
+    if not allow_negative and normalized < 0:
+        raise ValidationError("Amount must not be negative.")
+    if not allow_zero and normalized == 0:
         raise ValidationError("Amount must be greater than zero.")
     return normalized
 
 
 class EuroAmountField(forms.CharField):
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, allow_zero=False, allow_negative=False, **kwargs):
+        self.allow_zero = allow_zero
+        self.allow_negative = allow_negative
         kwargs.setdefault("widget", forms.TextInput(attrs={
             "inputmode": "decimal",
             "placeholder": "0,00",
@@ -88,7 +96,11 @@ class EuroAmountField(forms.CharField):
     def to_python(self, value):
         if value in self.empty_values:
             return None
-        return _parse_euro_decimal(str(value))
+        return _parse_euro_decimal(
+            str(value),
+            allow_zero=self.allow_zero,
+            allow_negative=self.allow_negative,
+        )
 
 
 def format_amount_input(amount):
@@ -334,3 +346,108 @@ class TransferForm(forms.Form):
         if source and destination and source.pk == destination.pk:
             self.add_error("destination", "Source and destination buckets must differ.")
         return cleaned
+
+
+class AccountBucketChoiceField(forms.ModelChoiceField):
+    def label_from_instance(self, obj):
+        return obj.name
+
+
+class BankBalanceSnapshotForm(forms.Form):
+    actual_balance = EuroAmountField(
+        allow_zero=True,
+        allow_negative=True,
+        label="Actual bank balance (EUR)",
+        widget=forms.TextInput(
+            attrs={
+                "inputmode": "decimal",
+                "placeholder": "0,00",
+                "autocomplete": "off",
+            }
+        ),
+    )
+    taken_at = forms.DateTimeField(
+        required=False,
+        label="Snapshot time (UTC, optional)",
+        widget=forms.DateTimeInput(
+            attrs={"type": "datetime-local"},
+            format="%Y-%m-%dT%H:%M",
+        ),
+        input_formats=[
+            "%Y-%m-%dT%H:%M",
+            "%Y-%m-%dT%H:%M:%S",
+            "%Y-%m-%d %H:%M",
+            "%Y-%m-%d %H:%M:%S",
+        ],
+    )
+    note = forms.CharField(
+        required=False,
+        label="Note (optional)",
+        widget=forms.Textarea(
+            attrs={
+                "rows": 2,
+                "placeholder": "e.g. Banking app check or monthly statement",
+            }
+        ),
+    )
+
+    def clean_taken_at(self):
+        value = self.cleaned_data.get("taken_at")
+        if value is None:
+            return None
+        if value.tzinfo is None or value.utcoffset() is None:
+            return value.replace(tzinfo=datetime_timezone.utc)
+        return value.astimezone(datetime_timezone.utc)
+
+    def clean_note(self):
+        return validate_note(self.cleaned_data.get("note", ""))
+
+
+class GapAdjustmentForm(forms.Form):
+    bucket = AccountBucketChoiceField(
+        queryset=Bucket.objects.none(),
+        label="Target bucket",
+    )
+    label = forms.CharField(
+        max_length=255,
+        initial="Balance adjustment",
+        label="Label",
+    )
+    date = forms.DateField(
+        initial=lambda: timezone.now().date(),
+        label="Date (UTC)",
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        input_formats=["%Y-%m-%d"],
+    )
+    note = forms.CharField(
+        required=False,
+        label="Note (optional)",
+        widget=forms.TextInput(attrs={"placeholder": "Optional reconciliation note"}),
+    )
+    expected_gap = forms.CharField(widget=forms.HiddenInput(), required=True)
+
+    def __init__(self, *args, account=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if account is not None:
+            qs = Bucket.objects.filter(bank_account=account, archived=False).order_by(
+                "name", "pk"
+            )
+            self.fields["bucket"].queryset = qs
+            if not self.is_bound and "bucket" not in self.initial:
+                first_bucket = qs.first()
+                if first_bucket is not None:
+                    self.fields["bucket"].initial = first_bucket.pk
+
+    def clean_label(self):
+        return validate_label(self.cleaned_data["label"])
+
+    def clean_note(self):
+        return validate_note(self.cleaned_data.get("note", ""))
+
+    def clean_expected_gap(self):
+        raw = str(self.cleaned_data["expected_gap"]).strip()
+        try:
+            value = Decimal(raw)
+        except InvalidOperation as exc:
+            raise ValidationError("Invalid expected gap value.") from exc
+        return validate_amount(value, field="expected_gap", allow_zero=True)

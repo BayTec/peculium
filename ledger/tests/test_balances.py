@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -6,7 +6,8 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 
 from ledger import services
-from ledger.models import BankAccount
+from ledger.invariants import find_invariant_violations
+from ledger.models import ActualBankBalanceSnapshot, BankAccount, Bucket, LedgerEntry
 
 
 class BalanceAndSnapshotTests(TestCase):
@@ -166,3 +167,174 @@ class BalanceAndSnapshotTests(TestCase):
                 actual_balance=Decimal("95.00"),
             )
         self.assertIn("account", raised.exception.message_dict)
+
+    def test_book_balance_gap_adjustment_positive_and_negative_gaps(self):
+        user = get_user_model().objects.create_user(username="alice", password="pw")
+        account = services.create_account(name="Checking")
+        main = services.create_bucket(bank_account=account, name="Main")
+        food = services.create_bucket(bank_account=account, name="Food")
+        old_bucket = services.create_bucket(bank_account=account, name="Old")
+
+        services.record_external_entry(
+            bucket=main, amount=Decimal("100.00"), label="Salary", actor=user
+        )
+        services.record_external_entry(
+            bucket=old_bucket, amount=Decimal("20.00"), label="Legacy", actor=user
+        )
+        services.archive_bucket(old_bucket)
+        # Calculated balance is 120.00 (includes archived bucket).
+        services.record_bank_balance_snapshot(
+            account=account, actual_balance=Decimal("135.50"), actor=user
+        )
+
+        # Positive gap (+15.50).
+        adj_pos = services.book_balance_gap_adjustment(
+            account=account,
+            bucket=main,
+            expected_gap=Decimal("15.50"),
+            actor=user,
+        )
+        self.assertEqual(adj_pos.amount, Decimal("15.50"))
+        self.assertEqual(adj_pos.label, "Balance adjustment")
+        self.assertEqual(adj_pos.created_by, user)
+        self.assertEqual(adj_pos.bucket, main)
+        self.assertEqual(services.account_calculated_balance(account), Decimal("135.50"))
+        self.assertEqual(services.system_total(), Decimal("135.50"))
+        self.assertEqual(services.account_read_model(account)["gap"], Decimal("0.00"))
+
+        # Negative gap (-25.00) making the chosen bucket negative (allowed).
+        services.record_bank_balance_snapshot(
+            account=account, actual_balance=Decimal("110.50"), actor=user
+        )
+        adj_neg = services.book_balance_gap_adjustment(
+            account=account,
+            bucket=food,
+            label="Bank fee reconciliation",
+            date=date(2026, 12, 20),
+            note="Monthly check",
+            expected_gap=Decimal("-25.00"),
+            actor=user,
+        )
+        self.assertEqual(adj_neg.amount, Decimal("-25.00"))
+        self.assertEqual(adj_neg.label, "Bank fee reconciliation")
+        self.assertEqual(adj_neg.date, date(2026, 12, 20))
+        self.assertEqual(adj_neg.note, "Monthly check")
+        self.assertEqual(services.bucket_balance(food), Decimal("-25.00"))
+        self.assertEqual(services.account_calculated_balance(account), Decimal("110.50"))
+        self.assertEqual(services.system_total(), Decimal("110.50"))
+        self.assertEqual(services.account_read_model(account)["gap"], Decimal("0.00"))
+        self.assertEqual(find_invariant_violations(), [])
+
+    def test_book_balance_gap_adjustment_validation_and_idempotency_guard(self):
+        account = services.create_account(name="Checking")
+        other_account = services.create_account(name="Savings")
+        main = services.create_bucket(bank_account=account, name="Main")
+        other_bucket = services.create_bucket(bank_account=other_account, name="Reserve")
+        services.record_external_entry(bucket=main, amount=Decimal("100.00"), label="Salary")
+
+        # No snapshot yet.
+        with self.assertRaises(ValidationError) as raised:
+            services.book_balance_gap_adjustment(account=account, bucket=main)
+        self.assertIn("account", raised.exception.message_dict)
+
+        # Unsaved account / bucket rejected.
+        with self.assertRaises(ValidationError) as raised:
+            services.book_balance_gap_adjustment(
+                account=BankAccount(name="Unsaved", currency="EUR"),
+                bucket=main,
+            )
+        self.assertIn("account", raised.exception.message_dict)
+
+        with self.assertRaises(ValidationError) as raised:
+            services.book_balance_gap_adjustment(
+                account=account,
+                bucket=Bucket(bank_account=account, name="Unsaved"),
+            )
+        self.assertIn("bucket", raised.exception.message_dict)
+
+        # Zero gap rejected.
+        services.record_bank_balance_snapshot(
+            account=account, actual_balance=Decimal("100.00")
+        )
+        with self.assertRaises(ValidationError) as raised:
+            services.book_balance_gap_adjustment(account=account, bucket=main)
+        self.assertIn("account", raised.exception.message_dict)
+
+        # Nonzero gap for remaining guards.
+        services.record_bank_balance_snapshot(
+            account=account, actual_balance=Decimal("90.00")
+        )
+
+        # Bucket from another account rejected.
+        with self.assertRaises(ValidationError) as raised:
+            services.book_balance_gap_adjustment(account=account, bucket=other_bucket)
+        self.assertIn("bucket", raised.exception.message_dict)
+
+        # Invalid expected_gap (float / >2 decimals).
+        with self.assertRaises(ValidationError) as raised:
+            services.book_balance_gap_adjustment(
+                account=account, bucket=main, expected_gap=-10.0
+            )
+        self.assertIn("expected_gap", raised.exception.message_dict)
+
+        with self.assertRaises(ValidationError) as raised:
+            services.book_balance_gap_adjustment(
+                account=account, bucket=main, expected_gap=Decimal("-10.001")
+            )
+        self.assertIn("expected_gap", raised.exception.message_dict)
+
+        # Stale expected_gap rejected.
+        with self.assertRaises(ValidationError) as raised:
+            services.book_balance_gap_adjustment(
+                account=account, bucket=main, expected_gap=Decimal("-5.00")
+            )
+        self.assertIn("expected_gap", raised.exception.message_dict)
+
+        # Valid booking succeeds, second identical call fails (gap is now 0).
+        services.book_balance_gap_adjustment(
+            account=account, bucket=main, expected_gap=Decimal("-10.00")
+        )
+        with self.assertRaises(ValidationError):
+            services.book_balance_gap_adjustment(
+                account=account, bucket=main, expected_gap=Decimal("-10.00")
+            )
+        self.assertEqual(LedgerEntry.objects.count(), 2)
+        self.assertEqual(find_invariant_violations(), [])
+
+    def test_revert_to_bank_balance_snapshot_creates_new_utc_snapshot_without_ledger_mutation(self):
+        user = get_user_model().objects.create_user(username="alice", password="pw")
+        account = services.create_account(name="Checking")
+        bucket = services.create_bucket(bank_account=account, name="Main")
+        services.record_external_entry(bucket=bucket, amount=Decimal("100.00"), label="Salary")
+
+        t1 = datetime(2026, 12, 1, 9, 30, tzinfo=timezone.utc)
+        t2 = datetime(2026, 12, 2, 11, 0, tzinfo=timezone.utc)
+        s1 = services.record_bank_balance_snapshot(
+            account=account, actual_balance=Decimal("98.50"), taken_at=t1, note="Initial", actor=user
+        )
+        services.record_bank_balance_snapshot(
+            account=account, actual_balance=Decimal("500.00"), taken_at=t2, note="Typo", actor=user
+        )
+
+        reverted = services.revert_to_bank_balance_snapshot(s1, actor=user)
+        self.assertNotEqual(reverted.pk, s1.pk)
+        self.assertEqual(reverted.actual_balance, Decimal("98.50"))
+        self.assertEqual(reverted.currency, "EUR")
+        self.assertEqual(reverted.created_by, user)
+        self.assertEqual(reverted.taken_at.utcoffset(), timedelta(0))
+        self.assertIn("2026-12-01 09:30 UTC", reverted.note)
+        self.assertEqual(services.account_calculated_balance(account), Decimal("100.00"))
+        self.assertEqual(services.system_total(), Decimal("100.00"))
+        self.assertEqual(services.account_read_model(account)["actual_balance"], Decimal("98.50"))
+        self.assertEqual(services.account_read_model(account)["gap"], Decimal("-1.50"))
+        self.assertEqual(LedgerEntry.objects.count(), 1)
+
+        custom = services.revert_to_bank_balance_snapshot(s1, note="Custom revert note", actor=user)
+        self.assertEqual(custom.note, "Custom revert note")
+
+        unsaved = ActualBankBalanceSnapshot(
+            bank_account=account, actual_balance=Decimal("10.00"), currency="EUR"
+        )
+        with self.assertRaises(ValidationError) as raised:
+            services.revert_to_bank_balance_snapshot(unsaved)
+        self.assertIn("snapshot", raised.exception.message_dict)
