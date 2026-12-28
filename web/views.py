@@ -1,0 +1,744 @@
+from functools import wraps
+from urllib.parse import urlencode
+
+from django.contrib import messages
+from django.contrib.auth import get_user_model, login, logout
+from django.contrib.auth.forms import AuthenticationForm
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
+from django.db.models import Q
+from django.http import Http404
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.http import require_http_methods, require_POST
+
+from ledger import selectors, services
+from ledger.models import BankAccount, Bucket, LedgerEntry
+from web.forms import (
+    AccountForm,
+    BucketForm,
+    ExternalTransactionForm,
+    HouseholdUserCreateForm,
+    HouseholdUserPasswordForm,
+    SetupAdminForm,
+    TransferForm,
+    format_amount_input,
+)
+from web.models import SetupAlreadyCompleted, complete_initial_setup, is_setup_complete
+
+User = get_user_model()
+
+
+def _is_household_admin(user):
+    return bool(user.is_authenticated and user.is_active and (user.is_staff or user.is_superuser))
+
+
+def _active_admin_count():
+    return User.objects.filter(
+        Q(is_staff=True) | Q(is_superuser=True),
+        is_active=True,
+    ).count()
+
+
+def household_login_required(view_func):
+    @wraps(view_func)
+    def wrapper(request, *args, **kwargs):
+        if not is_setup_complete():
+            return redirect("setup")
+        if not request.user.is_authenticated:
+            login_url = reverse("login")
+            query = urlencode({"next": request.get_full_path()})
+            return redirect(f"{login_url}?{query}")
+        return view_func(request, *args, **kwargs)
+
+    return wrapper
+
+
+def household_admin_required(view_func):
+    @wraps(view_func)
+    @household_login_required
+    def wrapper(request, *args, **kwargs):
+        if not _is_household_admin(request.user):
+            raise PermissionDenied("Household admin access required.")
+        return view_func(request, *args, **kwargs)
+
+    return wrapper
+
+
+def _attach_validation_errors(form, exc):
+    if hasattr(exc, "message_dict"):
+        for field, msgs in exc.message_dict.items():
+            target = field if field in form.fields else None
+            for msg in msgs:
+                form.add_error(target, msg)
+    else:
+        for msg in exc.messages:
+            form.add_error(None, msg)
+
+
+# --- Setup & Auth ---
+
+@require_http_methods(["GET", "POST"])
+def setup_view(request):
+    if is_setup_complete():
+        return redirect("dashboard" if request.user.is_authenticated else "login")
+
+    if request.method == "POST":
+        form = SetupAdminForm(request.POST)
+        if form.is_valid():
+            try:
+                user = complete_initial_setup(
+                    username=form.cleaned_data["username"],
+                    email=form.cleaned_data.get("email", ""),
+                    password=form.cleaned_data["password1"],
+                )
+            except SetupAlreadyCompleted:
+                messages.info(request, "Setup has already been completed. Please sign in.")
+                return redirect("login")
+            login(request, user)
+            messages.success(request, "Household setup complete. Welcome to Peculium.")
+            return redirect("dashboard")
+    else:
+        form = SetupAdminForm()
+    return render(request, "web/setup.html", {"form": form})
+
+
+@require_http_methods(["GET", "POST"])
+def login_view(request):
+    if not is_setup_complete():
+        return redirect("setup")
+    if request.user.is_authenticated:
+        return redirect("dashboard")
+
+    next_url = request.POST.get("next") or request.GET.get("next") or ""
+    form = AuthenticationForm(request, data=request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        login(request, form.get_user())
+        if next_url and url_has_allowed_host_and_scheme(
+            url=next_url,
+            allowed_hosts={request.get_host()},
+            require_https=request.is_secure(),
+        ):
+            return redirect(next_url)
+        return redirect("dashboard")
+
+    return render(
+        request,
+        "web/login.html",
+        {"form": form, "next": next_url},
+    )
+
+
+@require_POST
+def logout_view(request):
+    logout(request)
+    return redirect("login")
+
+
+# --- Household User Management (admin only) ---
+
+@household_admin_required
+@require_http_methods(["GET"])
+def household_users_view(request):
+    users = list(User.objects.all().order_by("username", "pk"))
+    active_admins = _active_admin_count()
+    return render(
+        request,
+        "web/household_users.html",
+        {
+            "users": users,
+            "active_admin_count": active_admins,
+        },
+    )
+
+
+@household_admin_required
+@require_http_methods(["GET", "POST"])
+def household_user_create_view(request):
+    if request.method == "POST":
+        form = HouseholdUserCreateForm(request.POST)
+        if form.is_valid():
+            is_admin = bool(form.cleaned_data.get("is_admin"))
+            User.objects.create_user(
+                username=form.cleaned_data["username"],
+                email=form.cleaned_data.get("email", ""),
+                password=form.cleaned_data["password1"],
+                is_staff=is_admin,
+                is_superuser=is_admin,
+            )
+            messages.success(
+                request,
+                f"Household user '{form.cleaned_data['username']}' created.",
+            )
+            return redirect("household_users")
+    else:
+        form = HouseholdUserCreateForm()
+    return render(request, "web/household_user_form.html", {"form": form})
+
+
+@household_admin_required
+@require_http_methods(["GET", "POST"])
+def household_user_password_view(request, pk):
+    target_user = get_object_or_404(User, pk=pk)
+    if request.method == "POST":
+        form = HouseholdUserPasswordForm(request.POST, target_user=target_user)
+        if form.is_valid():
+            target_user.set_password(form.cleaned_data["password1"])
+            target_user.save(update_fields=["password"])
+            messages.success(request, f"Password updated for '{target_user.username}'.")
+            return redirect("household_users")
+    else:
+        form = HouseholdUserPasswordForm(target_user=target_user)
+    return render(
+        request,
+        "web/household_user_password.html",
+        {"form": form, "target_user": target_user},
+    )
+
+
+@household_admin_required
+@require_POST
+def household_user_toggle_active_view(request, pk):
+    with transaction.atomic():
+        target_user = get_object_or_404(User, pk=pk)
+        if target_user.is_active and _is_household_admin(target_user):
+            if _active_admin_count() <= 1:
+                messages.error(request, "Cannot deactivate the last active household admin.")
+                return redirect("household_users")
+        target_user.is_active = not target_user.is_active
+        target_user.save(update_fields=["is_active"])
+    status = "activated" if target_user.is_active else "deactivated"
+    messages.success(request, f"User '{target_user.username}' {status}.")
+    return redirect("household_users")
+
+
+@household_admin_required
+@require_POST
+def household_user_toggle_admin_view(request, pk):
+    with transaction.atomic():
+        target_user = get_object_or_404(User, pk=pk)
+        currently_admin = target_user.is_staff or target_user.is_superuser
+        if currently_admin and target_user.is_active and _active_admin_count() <= 1:
+            messages.error(request, "Cannot remove admin access from the last active admin.")
+            return redirect("household_users")
+        new_value = not currently_admin
+        target_user.is_staff = new_value
+        target_user.is_superuser = new_value
+        target_user.save(update_fields=["is_staff", "is_superuser"])
+    role = "household admin" if new_value else "household member"
+    messages.success(request, f"User '{target_user.username}' is now a {role}.")
+    return redirect("household_users")
+
+
+# --- Dashboard ---
+
+@household_login_required
+@require_http_methods(["GET"])
+def dashboard_view(request):
+    show_archived = request.GET.get("archived") == "1"
+    dashboard = selectors.dashboard_read_model(currency="EUR")
+    return render(
+        request,
+        "web/dashboard.html",
+        {
+            "dashboard": dashboard,
+            "show_archived": show_archived,
+        },
+    )
+
+
+# --- Accounts ---
+
+@household_login_required
+@require_http_methods(["GET", "POST"])
+def account_create_view(request):
+    if request.method == "POST":
+        form = AccountForm(request.POST)
+        if form.is_valid():
+            try:
+                account = services.create_account(name=form.cleaned_data["name"])
+            except ValidationError as exc:
+                _attach_validation_errors(form, exc)
+            else:
+                messages.success(request, f"Account '{account.name}' created.")
+                return redirect("account_detail", pk=account.pk)
+    else:
+        form = AccountForm()
+    return render(
+        request,
+        "web/account_form.html",
+        {"form": form, "title": "New bank account", "submit_label": "Create account"},
+    )
+
+
+@household_login_required
+@require_http_methods(["GET"])
+def account_detail_view(request, pk):
+    account = get_object_or_404(BankAccount, pk=pk)
+    calculated = selectors.account_calculated_balance(account, currency=account.currency)
+    warnings = []
+    if calculated < 0:
+        warnings.append("Overdraft: account calculated balance is negative.")
+
+    active_buckets = []
+    archived_buckets = []
+    for bucket in account.buckets.all().order_by("name", "pk"):
+        bal = selectors.bucket_balance(bucket, currency=account.currency)
+        b_warnings = []
+        if bal < 0:
+            b_warnings.append("Overspending: bucket balance is negative.")
+        item = {
+            "bucket": bucket,
+            "id": bucket.pk,
+            "name": bucket.name,
+            "archived": bucket.archived,
+            "balance": bal,
+            "warnings": b_warnings,
+            "can_delete": selectors.can_delete_bucket(bucket),
+        }
+        if bucket.archived:
+            archived_buckets.append(item)
+        else:
+            active_buckets.append(item)
+
+    history_rows = selectors.account_history_rows(account)
+    return render(
+        request,
+        "web/account_detail.html",
+        {
+            "account": account,
+            "calculated_balance": calculated,
+            "warnings": warnings,
+            "can_delete": selectors.can_delete_account(account),
+            "active_buckets": active_buckets,
+            "archived_buckets": archived_buckets,
+            "history_rows": history_rows,
+        },
+    )
+
+
+@household_login_required
+@require_http_methods(["GET", "POST"])
+def account_rename_view(request, pk):
+    account = get_object_or_404(BankAccount, pk=pk)
+    if request.method == "POST":
+        form = AccountForm(request.POST)
+        if form.is_valid():
+            try:
+                services.rename_account(account, form.cleaned_data["name"])
+            except ValidationError as exc:
+                _attach_validation_errors(form, exc)
+            else:
+                messages.success(request, f"Account renamed to '{account.name}'.")
+                return redirect("account_detail", pk=account.pk)
+    else:
+        form = AccountForm(initial={"name": account.name})
+    return render(
+        request,
+        "web/account_form.html",
+        {
+            "form": form,
+            "account": account,
+            "title": f"Rename {account.name}",
+            "submit_label": "Save name",
+        },
+    )
+
+
+@household_login_required
+@require_POST
+def account_archive_view(request, pk):
+    account = get_object_or_404(BankAccount, pk=pk)
+    services.archive_account(account)
+    messages.success(request, f"Account '{account.name}' archived.")
+    return redirect("account_detail", pk=account.pk)
+
+
+@household_login_required
+@require_POST
+def account_unarchive_view(request, pk):
+    account = get_object_or_404(BankAccount, pk=pk)
+    services.unarchive_account(account)
+    messages.success(request, f"Account '{account.name}' restored from archive.")
+    return redirect("account_detail", pk=account.pk)
+
+
+@household_login_required
+@require_POST
+def account_delete_view(request, pk):
+    account = get_object_or_404(BankAccount, pk=pk)
+    name = account.name
+    try:
+        services.delete_account(account)
+    except ValidationError as exc:
+        messages.error(request, " ".join(exc.messages))
+        return redirect("account_detail", pk=account.pk)
+    messages.success(request, f"Account '{name}' deleted.")
+    return redirect("dashboard")
+
+
+# --- Buckets ---
+
+@household_login_required
+@require_http_methods(["GET", "POST"])
+def bucket_create_view(request, account_pk=None):
+    account = get_object_or_404(BankAccount, pk=account_pk) if account_pk else None
+    if request.method == "POST":
+        form = BucketForm(
+            request.POST,
+            include_account_pk=account.pk if account else None,
+            show_account=account is None,
+        )
+        if form.is_valid():
+            target_account = account or form.cleaned_data["bank_account"]
+            try:
+                bucket = services.create_bucket(
+                    bank_account=target_account,
+                    name=form.cleaned_data["name"],
+                )
+            except ValidationError as exc:
+                _attach_validation_errors(form, exc)
+            else:
+                messages.success(request, f"Bucket '{bucket.name}' created.")
+                return redirect("account_detail", pk=target_account.pk)
+    else:
+        initial = {}
+        preselect = request.GET.get("account")
+        if preselect and account is None:
+            initial["bank_account"] = preselect
+        form = BucketForm(
+            initial=initial,
+            include_account_pk=account.pk if account else None,
+            show_account=account is None,
+        )
+    return render(
+        request,
+        "web/bucket_form.html",
+        {
+            "form": form,
+            "account": account,
+            "title": f"New bucket in {account.name}" if account else "New bucket",
+            "submit_label": "Create bucket",
+        },
+    )
+
+
+@household_login_required
+@require_http_methods(["GET"])
+def bucket_detail_view(request, pk):
+    bucket = get_object_or_404(Bucket.objects.select_related("bank_account"), pk=pk)
+    balance = selectors.bucket_balance(bucket, currency=bucket.bank_account.currency)
+    warnings = []
+    if balance < 0:
+        warnings.append("Overspending: bucket balance is negative.")
+    history_rows = selectors.bucket_history_rows(bucket)
+    return render(
+        request,
+        "web/bucket_detail.html",
+        {
+            "bucket": bucket,
+            "account": bucket.bank_account,
+            "balance": balance,
+            "warnings": warnings,
+            "can_delete": selectors.can_delete_bucket(bucket),
+            "history_rows": history_rows,
+        },
+    )
+
+
+@household_login_required
+@require_http_methods(["GET", "POST"])
+def bucket_rename_view(request, pk):
+    bucket = get_object_or_404(Bucket.objects.select_related("bank_account"), pk=pk)
+    if request.method == "POST":
+        form = BucketForm(request.POST, show_account=False)
+        if form.is_valid():
+            try:
+                services.rename_bucket(bucket, form.cleaned_data["name"])
+            except ValidationError as exc:
+                _attach_validation_errors(form, exc)
+            else:
+                messages.success(request, f"Bucket renamed to '{bucket.name}'.")
+                return redirect("bucket_detail", pk=bucket.pk)
+    else:
+        form = BucketForm(initial={"name": bucket.name}, show_account=False)
+    return render(
+        request,
+        "web/bucket_form.html",
+        {
+            "form": form,
+            "bucket": bucket,
+            "account": bucket.bank_account,
+            "title": f"Rename {bucket.name}",
+            "submit_label": "Save name",
+        },
+    )
+
+
+@household_login_required
+@require_POST
+def bucket_archive_view(request, pk):
+    bucket = get_object_or_404(Bucket, pk=pk)
+    services.archive_bucket(bucket)
+    messages.success(request, f"Bucket '{bucket.name}' archived.")
+    return redirect("bucket_detail", pk=bucket.pk)
+
+
+@household_login_required
+@require_POST
+def bucket_unarchive_view(request, pk):
+    bucket = get_object_or_404(Bucket, pk=pk)
+    services.unarchive_bucket(bucket)
+    messages.success(request, f"Bucket '{bucket.name}' restored from archive.")
+    return redirect("bucket_detail", pk=bucket.pk)
+
+
+@household_login_required
+@require_POST
+def bucket_delete_view(request, pk):
+    bucket = get_object_or_404(Bucket.objects.select_related("bank_account"), pk=pk)
+    account_pk = bucket.bank_account_id
+    name = bucket.name
+    try:
+        services.delete_bucket(bucket)
+    except ValidationError as exc:
+        messages.error(request, " ".join(exc.messages))
+        return redirect("bucket_detail", pk=bucket.pk)
+    messages.success(request, f"Bucket '{name}' deleted.")
+    return redirect("account_detail", pk=account_pk)
+
+
+# --- External Transactions ---
+
+@household_login_required
+@require_http_methods(["GET", "POST"])
+def transaction_create_view(request):
+    preselect_bucket = request.GET.get("bucket")
+    include_pks = []
+    initial = {}
+    if preselect_bucket and preselect_bucket.isdigit():
+        include_pks.append(int(preselect_bucket))
+        initial["bucket"] = int(preselect_bucket)
+
+    if request.method == "POST":
+        form = ExternalTransactionForm(request.POST, include_bucket_pks=include_pks)
+        if form.is_valid():
+            try:
+                entry = services.record_external_entry(
+                    bucket=form.cleaned_data["bucket"],
+                    amount=form.signed_amount(),
+                    label=form.cleaned_data["label"],
+                    date=form.cleaned_data["date"],
+                    note=form.cleaned_data["note"],
+                    actor=request.user,
+                )
+            except ValidationError as exc:
+                _attach_validation_errors(form, exc)
+            else:
+                messages.success(request, f"Transaction '{entry.label}' recorded.")
+                next_url = request.POST.get("next") or ""
+                if next_url and url_has_allowed_host_and_scheme(
+                    url=next_url,
+                    allowed_hosts={request.get_host()},
+                    require_https=request.is_secure(),
+                ):
+                    return redirect(next_url)
+                return redirect("account_detail", pk=entry.bucket.bank_account_id)
+    else:
+        form = ExternalTransactionForm(initial=initial, include_bucket_pks=include_pks)
+
+    return render(
+        request,
+        "web/transaction_form.html",
+        {
+            "form": form,
+            "title": "New transaction",
+            "submit_label": "Record transaction",
+            "next": request.POST.get("next") or request.GET.get("next") or "",
+        },
+    )
+
+
+@household_login_required
+@require_http_methods(["GET", "POST"])
+def transaction_edit_view(request, pk):
+    entry = get_object_or_404(
+        LedgerEntry.objects.select_related("bucket__bank_account", "created_by", "updated_by"),
+        pk=pk,
+        transfer_group__isnull=True,
+    )
+    if request.method == "POST":
+        form = ExternalTransactionForm(
+            request.POST,
+            include_bucket_pks=(entry.bucket_id,),
+        )
+        if form.is_valid():
+            try:
+                services.update_external_entry(
+                    entry,
+                    bucket=form.cleaned_data["bucket"],
+                    amount=form.signed_amount(),
+                    label=form.cleaned_data["label"],
+                    date=form.cleaned_data["date"],
+                    note=form.cleaned_data["note"],
+                    actor=request.user,
+                )
+            except ValidationError as exc:
+                _attach_validation_errors(form, exc)
+            else:
+                messages.success(request, f"Transaction '{entry.label}' updated.")
+                return redirect("account_detail", pk=entry.bucket.bank_account_id)
+    else:
+        form = ExternalTransactionForm(
+            initial={
+                "direction": "income" if entry.amount > 0 else "expense",
+                "bucket": entry.bucket_id,
+                "amount": format_amount_input(entry.amount),
+                "label": entry.label,
+                "date": entry.date.isoformat(),
+                "note": entry.note,
+            },
+            include_bucket_pks=(entry.bucket_id,),
+        )
+
+    return render(
+        request,
+        "web/transaction_form.html",
+        {
+            "form": form,
+            "entry": entry,
+            "title": f"Edit transaction: {entry.label}",
+            "submit_label": "Save changes",
+        },
+    )
+
+
+@household_login_required
+@require_POST
+def transaction_delete_view(request, pk):
+    entry = get_object_or_404(
+        LedgerEntry.objects.select_related("bucket"),
+        pk=pk,
+        transfer_group__isnull=True,
+    )
+    account_pk = entry.bucket.bank_account_id
+    label = entry.label
+    services.delete_external_entry(entry)
+    messages.success(request, f"Transaction '{label}' deleted.")
+    return redirect("account_detail", pk=account_pk)
+
+
+# --- Internal Transfers ---
+
+@household_login_required
+@require_http_methods(["GET", "POST"])
+def transfer_create_view(request):
+    preselect_source = request.GET.get("source")
+    include_pks = []
+    initial = {}
+    if preselect_source and preselect_source.isdigit():
+        include_pks.append(int(preselect_source))
+        initial["source"] = int(preselect_source)
+
+    if request.method == "POST":
+        form = TransferForm(request.POST, include_bucket_pks=include_pks)
+        if form.is_valid():
+            try:
+                src, _ = services.transfer_between_buckets(
+                    source=form.cleaned_data["source"],
+                    destination=form.cleaned_data["destination"],
+                    amount=form.cleaned_data["amount"],
+                    date=form.cleaned_data["date"],
+                    note=form.cleaned_data["note"],
+                    actor=request.user,
+                )
+            except ValidationError as exc:
+                _attach_validation_errors(form, exc)
+            else:
+                messages.success(request, "Transfer recorded.")
+                next_url = request.POST.get("next") or ""
+                if next_url and url_has_allowed_host_and_scheme(
+                    url=next_url,
+                    allowed_hosts={request.get_host()},
+                    require_https=request.is_secure(),
+                ):
+                    return redirect(next_url)
+                return redirect("account_detail", pk=src.bucket.bank_account_id)
+    else:
+        form = TransferForm(initial=initial, include_bucket_pks=include_pks)
+
+    return render(
+        request,
+        "web/transfer_form.html",
+        {
+            "form": form,
+            "title": "New transfer",
+            "submit_label": "Record transfer",
+            "next": request.POST.get("next") or request.GET.get("next") or "",
+        },
+    )
+
+
+@household_login_required
+@require_http_methods(["GET", "POST"])
+def transfer_edit_view(request, transfer_group):
+    try:
+        transfer = selectors.transfer_read_model(transfer_group)
+    except ValidationError:
+        raise Http404("Transfer not found.")
+
+    include_pks = (transfer["source_bucket"].pk, transfer["destination_bucket"].pk)
+    if request.method == "POST":
+        form = TransferForm(request.POST, include_bucket_pks=include_pks)
+        if form.is_valid():
+            try:
+                src, _ = services.update_transfer(
+                    transfer["transfer_group"],
+                    source=form.cleaned_data["source"],
+                    destination=form.cleaned_data["destination"],
+                    amount=form.cleaned_data["amount"],
+                    date=form.cleaned_data["date"],
+                    note=form.cleaned_data["note"],
+                    actor=request.user,
+                )
+            except ValidationError as exc:
+                _attach_validation_errors(form, exc)
+            else:
+                messages.success(request, "Transfer updated.")
+                return redirect("account_detail", pk=src.bucket.bank_account_id)
+    else:
+        form = TransferForm(
+            initial={
+                "source": transfer["source_bucket"].pk,
+                "destination": transfer["destination_bucket"].pk,
+                "amount": format_amount_input(transfer["amount"]),
+                "date": transfer["date"].isoformat(),
+                "note": transfer["note"],
+            },
+            include_bucket_pks=include_pks,
+        )
+
+    return render(
+        request,
+        "web/transfer_form.html",
+        {
+            "form": form,
+            "transfer": transfer,
+            "title": "Edit transfer",
+            "submit_label": "Save transfer",
+        },
+    )
+
+
+@household_login_required
+@require_POST
+def transfer_delete_view(request, transfer_group):
+    try:
+        transfer = selectors.transfer_read_model(transfer_group)
+    except ValidationError:
+        raise Http404("Transfer not found.")
+    account_pk = transfer["source_bucket"].bank_account_id
+    services.delete_transfer(transfer["transfer_group"])
+    messages.success(request, "Transfer deleted.")
+    return redirect("account_detail", pk=account_pk)

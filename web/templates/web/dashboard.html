@@ -1,0 +1,133 @@
+{% extends "web/base.html" %}
+{% load money %}
+{% block title %}Dashboard · Peculium{% endblock %}
+{% block content %}
+<div class="space-y-6">
+  <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <div>
+      <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">System total ({{ dashboard.currency }})</p>
+      <p class="mt-1 text-3xl font-bold tracking-tight tabular-nums {% if dashboard.system_total < 0 %}text-red-700{% else %}text-slate-900{% endif %}">
+        {{ dashboard.system_total|eur }}
+      </p>
+    </div>
+
+    <div class="flex flex-wrap gap-2">
+      <a href="{% url 'transaction_create' %}" class="rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800">
+        + Transaction
+      </a>
+      <a href="{% url 'transfer_create' %}" class="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-800 hover:bg-slate-100">
+        ⇄ Transfer
+      </a>
+      <a href="{% url 'account_create' %}" class="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-800 hover:bg-slate-100">
+        + Account
+      </a>
+    </div>
+  </div>
+
+  {% if dashboard.has_negative_balances %}
+  <div class="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900" role="alert">
+    <p class="font-semibold">Negative balance warning</p>
+    <ul class="mt-1 list-disc pl-5 space-y-0.5">
+      {% for warning in dashboard.negative_warnings %}
+      <li>{{ warning }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  <section class="space-y-4">
+    <div class="flex items-center justify-between gap-2">
+      <h1 class="text-lg font-semibold text-slate-900">Bank accounts</h1>
+      {% if dashboard.archived_accounts %}
+        {% if show_archived %}
+        <a href="{% url 'dashboard' %}" class="text-sm font-medium text-emerald-700 hover:underline">Hide archived</a>
+        {% else %}
+        <a href="{% url 'dashboard' %}?archived=1" class="text-sm font-medium text-slate-600 hover:text-slate-900 hover:underline">
+          Show archived ({{ dashboard.archived_accounts|length }})
+        </a>
+        {% endif %}
+      {% endif %}
+    </div>
+
+    {% if dashboard.active_accounts %}
+    <div class="grid gap-4 md:grid-cols-2">
+      {% for item in dashboard.active_accounts %}
+      <article class="rounded-xl border {% if item.calculated_balance < 0 %}border-red-300{% else %}border-slate-200{% endif %} bg-white p-5 shadow-xs flex flex-col">
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <a href="{% url 'account_detail' item.id %}" class="text-base font-semibold text-slate-900 hover:text-emerald-700 hover:underline break-words">
+              {{ item.name }}
+            </a>
+            {% if item.calculated_balance < 0 %}
+            <span class="mt-1 inline-flex items-center rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800">
+              Overdraft
+            </span>
+            {% endif %}
+          </div>
+          <p class="text-lg font-bold tabular-nums shrink-0 {% if item.calculated_balance < 0 %}text-red-700{% else %}text-slate-900{% endif %}">
+            {{ item.calculated_balance|eur }}
+          </p>
+        </div>
+
+        <div class="mt-4 space-y-1.5 flex-1">
+          {% for bucket in item.active_buckets %}
+          <a href="{% url 'bucket_detail' bucket.id %}" class="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-sm hover:bg-slate-50">
+            <span class="flex items-center gap-2 min-w-0">
+              <span class="truncate text-slate-700">{{ bucket.name }}</span>
+              {% if bucket.balance < 0 %}
+              <span class="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800">Negative</span>
+              {% endif %}
+            </span>
+            <span class="tabular-nums font-medium shrink-0 {% if bucket.balance < 0 %}text-red-700{% else %}text-slate-800{% endif %}">
+              {{ bucket.balance|eur }}
+            </span>
+          </a>
+          {% empty %}
+          <p class="px-2.5 py-1.5 text-sm text-slate-500">No buckets yet.</p>
+          {% endfor %}
+
+          {% if item.archived_buckets %}
+          <p class="px-2.5 pt-1 text-xs text-slate-500">
+            + {{ item.archived_buckets|length }} archived bucket{{ item.archived_buckets|length|pluralize }} (included in account balance)
+          </p>
+          {% endif %}
+        </div>
+
+        <div class="mt-4 pt-3 border-t border-slate-100 flex flex-wrap gap-3 text-xs font-medium">
+          <a href="{% url 'account_detail' item.id %}" class="text-emerald-700 hover:underline">Open account</a>
+          <a href="{% url 'account_bucket_create' item.id %}" class="text-slate-600 hover:text-slate-900 hover:underline">+ Bucket</a>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center">
+      <p class="text-sm font-medium text-slate-700">No bank accounts yet.</p>
+      <p class="mt-1 text-sm text-slate-500">Create your first bank account and add budget buckets to start tracking.</p>
+      <a href="{% url 'account_create' %}" class="mt-4 inline-flex rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800">
+        Create first account
+      </a>
+    </div>
+    {% endif %}
+  </section>
+
+  {% if show_archived and dashboard.archived_accounts %}
+  <section class="space-y-3">
+    <h2 class="text-base font-semibold text-slate-700">Archived accounts</h2>
+    <div class="grid gap-3 md:grid-cols-2">
+      {% for item in dashboard.archived_accounts %}
+      <a href="{% url 'account_detail' item.id %}" class="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-100/70 px-4 py-3 text-sm hover:bg-slate-100">
+        <div class="min-w-0">
+          <span class="font-medium text-slate-700 truncate">{{ item.name }}</span>
+          <span class="ml-2 rounded-full bg-slate-200 px-2 py-0.5 text-xs text-slate-600">Archived</span>
+        </div>
+        <span class="tabular-nums font-semibold {% if item.calculated_balance < 0 %}text-red-700{% else %}text-slate-700{% endif %}">
+          {{ item.calculated_balance|eur }}
+        </span>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

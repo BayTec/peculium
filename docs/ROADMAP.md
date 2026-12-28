@@ -17,8 +17,8 @@ The `ledger/` domain core is already refactored and verified against [SPEC.md](S
 
 | Milestone | Version | Status | Focus |
 | --- | --- | --- | --- |
-| **Milestone 1** | `0.1.0` | **Next** | Web UI, household setup/auth & Horreum-style Docker Compose |
-| **Milestone 2** | `0.2.0` | Planned | Actual bank balance snapshots, history/rollback & gap adjustment |
+| **Milestone 1** | `0.1.0` | **Done** | Web UI, household setup/auth & Horreum-style Docker Compose |
+| **Milestone 2** | `0.2.0` | **Next** | Actual bank balance snapshots, history/rollback & gap adjustment |
 | **Milestone 3** | `0.3.0` | Planned | Recurring transactions (external & transfers) & on-demand templates |
 | **Milestone 4** | `0.4.0` | Planned | Budget insights, spending trends & search/filtering |
 | **Milestone 5** | `0.5.0` | Planned | Installable PWA & mobile polish |

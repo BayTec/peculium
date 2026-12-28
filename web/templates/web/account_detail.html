@@ -1,0 +1,180 @@
+{% extends "web/base.html" %}
+{% load money %}
+{% block title %}{{ account.name }} · Peculium{% endblock %}
+{% block content %}
+<div class="space-y-6">
+  <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+    <div class="min-w-0">
+      <a href="{% url 'dashboard' %}" class="text-sm text-slate-500 hover:text-slate-800">← Dashboard</a>
+      <div class="mt-1 flex flex-wrap items-center gap-2">
+        <h1 class="text-2xl font-semibold tracking-tight text-slate-900 break-words">{{ account.name }}</h1>
+        {% if account.archived %}
+        <span class="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-medium text-slate-700">Archived</span>
+        {% endif %}
+        {% if calculated_balance < 0 %}
+        <span class="rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-medium text-red-800">Overdraft</span>
+        {% endif %}
+      </div>
+      <p class="mt-1 text-2xl font-bold tabular-nums {% if calculated_balance < 0 %}text-red-700{% else %}text-slate-900{% endif %}">
+        {{ calculated_balance|eur }}
+      </p>
+      <p class="text-xs text-slate-500">Calculated balance (includes archived buckets)</p>
+    </div>
+
+    <div class="flex flex-wrap gap-2">
+      <a href="{% url 'account_bucket_create' account.pk %}" class="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800">+ Bucket</a>
+      <a href="{% url 'account_rename' account.pk %}" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">Rename</a>
+      {% if account.archived %}
+      <form method="post" action="{% url 'account_unarchive' account.pk %}">
+        {% csrf_token %}
+        <button type="submit" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">Unarchive</button>
+      </form>
+      {% else %}
+      <form method="post" action="{% url 'account_archive' account.pk %}">
+        {% csrf_token %}
+        <button type="submit" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">Archive</button>
+      </form>
+      {% endif %}
+      {% if can_delete %}
+      <form method="post" action="{% url 'account_delete' account.pk %}" onsubmit="return confirm('Delete empty account {{ account.name|escapejs }}?');">
+        {% csrf_token %}
+        <button type="submit" class="rounded-lg border border-red-200 bg-white px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50">Delete</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if warnings %}
+  <div class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800" role="alert">
+    {% for warning in warnings %}<p class="font-medium">{{ warning }}</p>{% endfor %}
+  </div>
+  {% endif %}
+
+  <section class="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+    <div class="flex items-center justify-between gap-2 border-b border-slate-200 px-5 py-3.5">
+      <h2 class="font-semibold text-slate-900">Buckets</h2>
+      <a href="{% url 'account_bucket_create' account.pk %}" class="text-sm font-medium text-emerald-700 hover:underline">+ Add bucket</a>
+    </div>
+
+    {% if active_buckets or archived_buckets %}
+    <div class="divide-y divide-slate-100">
+      {% for bucket in active_buckets %}
+      <div class="flex flex-col gap-2 px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <div class="flex items-center gap-2 min-w-0">
+          <a href="{% url 'bucket_detail' bucket.id %}" class="font-medium text-slate-900 hover:text-emerald-700 hover:underline truncate">{{ bucket.name }}</a>
+          {% if bucket.balance < 0 %}
+          <span class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">Negative</span>
+          {% endif %}
+        </div>
+        <div class="flex items-center justify-between sm:justify-end gap-4">
+          <div class="flex gap-3 text-xs font-medium text-slate-500">
+            <a href="{% url 'transaction_create' %}?bucket={{ bucket.id }}" class="hover:text-emerald-700">+ Entry</a>
+            <a href="{% url 'transfer_create' %}?source={{ bucket.id }}" class="hover:text-emerald-700">⇄ Transfer</a>
+          </div>
+          <span class="tabular-nums font-semibold {% if bucket.balance < 0 %}text-red-700{% else %}text-slate-900{% endif %}">
+            {{ bucket.balance|eur }}
+          </span>
+        </div>
+      </div>
+      {% endfor %}
+
+      {% for bucket in archived_buckets %}
+      <div class="flex items-center justify-between gap-3 bg-slate-50/70 px-5 py-3 text-sm">
+        <div class="flex items-center gap-2 min-w-0">
+          <a href="{% url 'bucket_detail' bucket.id %}" class="font-medium text-slate-600 hover:text-slate-900 hover:underline truncate">{{ bucket.name }}</a>
+          <span class="rounded-full bg-slate-200 px-2 py-0.5 text-xs text-slate-600">Archived</span>
+        </div>
+        <span class="tabular-nums font-medium {% if bucket.balance < 0 %}text-red-700{% else %}text-slate-700{% endif %}">
+          {{ bucket.balance|eur }}
+        </span>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="px-5 py-6 text-sm text-slate-500">No buckets in this account yet. Create a bucket before recording transactions.</p>
+    {% endif %}
+  </section>
+
+  <section class="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-3.5">
+      <h2 class="font-semibold text-slate-900">Account history</h2>
+      <div class="flex gap-3 text-sm font-medium">
+        <a href="{% url 'transaction_create' %}" class="text-emerald-700 hover:underline">+ Transaction</a>
+        <a href="{% url 'transfer_create' %}" class="text-slate-700 hover:underline">⇄ Transfer</a>
+      </div>
+    </div>
+
+    {% if history_rows %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-sm">
+        <thead class="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
+          <tr>
+            <th class="px-4 py-2.5">Date</th>
+            <th class="px-4 py-2.5">Description</th>
+            <th class="px-4 py-2.5 hidden sm:table-cell">Bucket</th>
+            <th class="px-4 py-2.5 text-right">Amount</th>
+            <th class="px-4 py-2.5 text-right">Action</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for row in history_rows %}
+          <tr class="hover:bg-slate-50/70">
+            <td class="px-4 py-3 whitespace-nowrap text-slate-600 tabular-nums">{{ row.date|date:"Y-m-d" }}</td>
+            <td class="px-4 py-3">
+              {% if row.is_transfer %}
+                {% if row.is_cross_account %}
+                <p class="font-medium text-slate-900">
+                  Transfer:
+                  {% if row.source_bucket %}{{ row.source_bucket.bank_account.name }} / {{ row.source_bucket.name }}{% endif %}
+                  →
+                  {% if row.destination_bucket %}{{ row.destination_bucket.bank_account.name }} / {{ row.destination_bucket.name }}{% endif %}
+                </p>
+                {% else %}
+                <p class="font-medium text-slate-900">
+                  Internal transfer:
+                  {% if row.source_bucket %}{{ row.source_bucket.name }}{% endif %}
+                  →
+                  {% if row.destination_bucket %}{{ row.destination_bucket.name }}{% endif %}
+                  <span class="ml-1 text-xs font-normal text-slate-500">({{ row.transfer_amount|eur }})</span>
+                </p>
+                {% endif %}
+              {% else %}
+                <p class="font-medium text-slate-900">{{ row.label }}</p>
+              {% endif %}
+              {% if row.note %}<p class="text-xs text-slate-500">{{ row.note }}</p>{% endif %}
+              <p class="text-[11px] text-slate-400">
+                {% if row.created_by %}by {{ row.created_by.username }}{% endif %}{% if row.updated_by %} · edited by {{ row.updated_by.username }}{% endif %}
+              </p>
+            </td>
+            <td class="px-4 py-3 hidden sm:table-cell text-slate-600">
+              {% if row.is_transfer and not row.is_cross_account %}
+                <span class="text-xs text-slate-500">Same account</span>
+              {% else %}
+                <a href="{% url 'bucket_detail' row.bucket.pk %}" class="hover:text-emerald-700 hover:underline">{{ row.bucket.name }}</a>
+              {% endif %}
+            </td>
+            <td class="px-4 py-3 text-right whitespace-nowrap font-semibold tabular-nums {% if row.amount < 0 %}text-red-700{% elif row.amount > 0 %}text-emerald-700{% else %}text-slate-500{% endif %}">
+              {% if row.is_transfer and not row.is_cross_account %}
+                {{ 0|eur }}
+              {% else %}
+                {{ row.amount|signed_eur }}
+              {% endif %}
+            </td>
+            <td class="px-4 py-3 text-right whitespace-nowrap">
+              {% if row.is_transfer %}
+              <a href="{% url 'transfer_edit' row.transfer_group %}" class="text-xs font-medium text-emerald-700 hover:underline">Edit</a>
+              {% else %}
+              <a href="{% url 'transaction_edit' row.entry.pk %}" class="text-xs font-medium text-emerald-700 hover:underline">Edit</a>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="px-5 py-6 text-sm text-slate-500">No entries recorded for this account yet.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

@@ -1,11 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "peculium"
-version = "0.0.0"
+version = "0.1.0"
 description = "A household-oriented bank, money, and budget manager with accounts and virtual buckets"
 requires-python = "==3.15.*"
 dependencies = [
     "Django>=6.1,<6.2",
+    "gunicorn>=23.0,<26.0",
+    "whitenoise>=6.8,<7.0",
+    "tzdata>=2024.1",
 ]
 
-[tool.uv]
-package = false
+[tool.setuptools.packages.find]
+include = ["peculium*", "ledger*", "web*"]
+
+[tool.setuptools.package-data]
+web = ["templates/**/*", "static/**/*"]
