@@ -1,0 +1,168 @@
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.test import TestCase
+
+from ledger import services
+from ledger.models import BankAccount
+
+
+class BalanceAndSnapshotTests(TestCase):
+    def test_account_calculated_balance_includes_archived_buckets(self):
+        account = services.create_account(name="Everyday")
+        main = services.create_bucket(bank_account=account, name="Main")
+        old_bucket = services.create_bucket(bank_account=account, name="Groceries")
+        services.record_external_entry(
+            bucket=main,
+            amount=Decimal("100.00"),
+            label="Income",
+        )
+        services.record_external_entry(
+            bucket=old_bucket,
+            amount=Decimal("-30.00"),
+            label="Market",
+        )
+        services.archive_bucket(old_bucket)
+
+        self.assertEqual(services.bucket_balance(old_bucket), Decimal("-30.00"))
+        self.assertEqual(services.account_calculated_balance(account), Decimal("70.00"))
+        self.assertEqual(services.system_total(currency="EUR"), Decimal("70.00"))
+
+        model = services.account_read_model(account)
+        self.assertTrue(
+            any(b["id"] == old_bucket.pk and b["archived"] for b in model["buckets"])
+        )
+        self.assertEqual(old_bucket.entries.count(), 1)
+
+    def test_negative_balances_are_allowed_and_have_clear_warnings(self):
+        account = services.create_account(name="Everyday")
+        bucket = services.create_bucket(bank_account=account, name="Groceries")
+        services.record_external_entry(
+            bucket=bucket,
+            amount=Decimal("-30.00"),
+            label="Market",
+        )
+
+        bucket_model = services.bucket_read_model(bucket)
+        account_model = services.account_read_model(account)
+
+        self.assertEqual(bucket_model["balance"], Decimal("-30.00"))
+        self.assertEqual(account_model["calculated_balance"], Decimal("-30.00"))
+        self.assertTrue(
+            any("overspending" in w.lower() for w in bucket_model["warnings"])
+        )
+        self.assertTrue(
+            any("overdraft" in w.lower() for w in account_model["warnings"])
+        )
+        self.assertEqual(account_model["currency"], "EUR")
+
+    def test_calculated_balance_matches_sum_of_buckets_across_accounts(self):
+        first = services.create_account(name="Checking")
+        second = services.create_account(name="Savings")
+        b1 = services.create_bucket(bank_account=first, name="Income")
+        b2 = services.create_bucket(bank_account=first, name="Food")
+        b3 = services.create_bucket(bank_account=second, name="Reserve")
+
+        services.record_external_entry(bucket=b1, amount=Decimal("100.00"), label="Salary")
+        services.record_external_entry(bucket=b2, amount=Decimal("-30.00"), label="Groceries")
+        services.record_external_entry(bucket=b3, amount=Decimal("20.00"), label="Bonus")
+        services.archive_bucket(b2)
+
+        self.assertEqual(services.account_calculated_balance(first), Decimal("70.00"))
+        self.assertEqual(services.account_calculated_balance(second), Decimal("20.00"))
+        self.assertEqual(services.system_total(), Decimal("90.00"))
+
+    def test_snapshot_does_not_mutate_calculated_balance_and_exposes_gap(self):
+        user = get_user_model().objects.create_user(username="alice", password="pw")
+        account = services.create_account(name="Everyday")
+        bucket = services.create_bucket(bank_account=account, name="Main")
+        services.record_external_entry(bucket=bucket, amount=Decimal("100.00"), label="Salary")
+
+        model_before = services.account_read_model(account)
+        self.assertIsNone(model_before["actual_balance"])
+        self.assertIsNone(model_before["gap"])
+
+        snapshot = services.record_bank_balance_snapshot(
+            account=account,
+            actual_balance=Decimal("95.00"),
+            note="Bank app check",
+            actor=user,
+        )
+
+        self.assertEqual(snapshot.actual_balance, Decimal("95.00"))
+        self.assertEqual(snapshot.note, "Bank app check")
+        self.assertEqual(snapshot.created_by, user)
+        self.assertEqual(services.account_calculated_balance(account), Decimal("100.00"))
+        self.assertEqual(services.system_total(), Decimal("100.00"))
+
+        model_after = services.account_read_model(account)
+        self.assertEqual(model_after["actual_balance"], Decimal("95.00"))
+        self.assertEqual(model_after["calculated_balance"], Decimal("100.00"))
+        self.assertEqual(model_after["gap"], Decimal("-5.00"))
+
+    def test_snapshot_rollback_restores_previous_latest_and_gap(self):
+        account = services.create_account(name="Everyday")
+        bucket = services.create_bucket(bank_account=account, name="Main")
+        services.record_external_entry(bucket=bucket, amount=Decimal("100.00"), label="Salary")
+
+        t1 = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+        t2 = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
+        services.record_bank_balance_snapshot(
+            account=account, actual_balance=Decimal("100.00"), taken_at=t1
+        )
+        bad = services.record_bank_balance_snapshot(
+            account=account, actual_balance=Decimal("999.00"), taken_at=t2
+        )
+
+        self.assertEqual(services.account_read_model(account)["gap"], Decimal("899.00"))
+
+        services.delete_bank_balance_snapshot(bad)
+        model = services.account_read_model(account)
+        self.assertEqual(model["actual_balance"], Decimal("100.00"))
+        self.assertEqual(model["gap"], Decimal("0.00"))
+
+    def test_snapshot_timestamps_are_aware_and_stored_in_utc(self):
+        account = services.create_account(name="Everyday")
+        naive = datetime(2026, 1, 1, 12, 0)
+        with self.assertRaises(ValidationError):
+            services.record_bank_balance_snapshot(
+                account=account,
+                actual_balance=Decimal("95.00"),
+                taken_at=naive,
+            )
+
+        offset = timezone(timedelta(hours=2))
+        snapshot = services.record_bank_balance_snapshot(
+            account=account,
+            actual_balance=Decimal("95.00"),
+            taken_at=datetime(2026, 1, 1, 12, 0, tzinfo=offset),
+        )
+        self.assertEqual(snapshot.taken_at.utcoffset(), timedelta(0))
+        self.assertEqual(
+            snapshot.taken_at,
+            datetime(2026, 1, 1, 10, 0, tzinfo=timezone.utc),
+        )
+
+    def test_selectors_and_snapshots_reject_unsupported_currency_and_unsaved_account(self):
+        with self.assertRaises(ValidationError) as raised:
+            services.system_total(currency="USD")
+        self.assertIn("currency", raised.exception.message_dict)
+
+        account = services.create_account(name="Everyday")
+        with self.assertRaises(ValidationError) as raised:
+            services.record_bank_balance_snapshot(
+                account=account,
+                actual_balance=Decimal("95.00"),
+                currency="",
+            )
+        self.assertIn("currency", raised.exception.message_dict)
+
+        unsaved = BankAccount(name="Unsaved", currency="EUR")
+        with self.assertRaises(ValidationError) as raised:
+            services.record_bank_balance_snapshot(
+                account=unsaved,
+                actual_balance=Decimal("95.00"),
+            )
+        self.assertIn("account", raised.exception.message_dict)

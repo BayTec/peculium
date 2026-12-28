@@ -1,0 +1,12 @@
+.venv/
+.uv-cache/
+.python/
+__pycache__/
+*.py[cod]
+db.sqlite3
+.coverage
+htmlcov/
+.DS_Store
+.env
+.env.*
+!.env.example

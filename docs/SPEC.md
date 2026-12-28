@@ -1,0 +1,115 @@
+# Peculium Specification
+
+Status: **pre-alpha (clean pre-M1 baseline)**. The `ledger/` domain core is refactored and verified against this specification with a fresh `0001_initial` migration. **Milestone 1 (`0.1.0`)** builds forward with the `web/` UI, household auth, and Docker Compose deployment. See [ROADMAP.md](ROADMAP.md) for sequencing, versioning, and the end-of-milestone checklist.
+
+## 1. Household, Accounts & Buckets
+
+- **Household multi-user (v1):** One instance represents one shared household. First-run hosted setup creates the first admin user, who can add and manage household users. All household users share access to the household's accounts, buckets, and entries in v1. Per-user account/bucket permissions and rules are deferred to the unscheduled backlog.
+- **Accounts and buckets:** Users manage multiple `BankAccount` records and user-created virtual budget `Bucket` records. Every bucket belongs to exactly one `BankAccount`. There is **no** forced/protected `Unallocated/Available` bucket.
+- **Lifecycle:** Accounts and buckets can be renamed and archived at any time. Empty accounts and buckets (with no entries; and no snapshots for accounts) can be deleted; accounts and buckets with history are archived instead so historical entries and balances stay intact.
+
+## 2. Money & Balances
+
+- **Currency and precision:** v1 is **EUR only**, using `Decimal` end to end with exactly **two decimal places** (`decimal_places=2`, `max_digits=19`). Never use floats. Service and form boundaries validate/normalize EUR and reject unsupported currencies and amounts with more than two decimal places (display example: `54,44€`).
+- **Derived balances:**
+  - `bucket_balance(bucket)` = sum of signed entries in that bucket.
+  - `calculated_balance(account)` = sum of all bucket balances in that account (including archived buckets).
+  - `system_total(currency)` = currency-scoped sum of all entries (no raw cross-currency totals).
+- **Negative balances:** Overspending and overdrafts are allowed for both external entries and transfers. Bucket and account read models/UI must show clear negative-balance warnings rather than rejecting solely for negative results.
+
+## 3. Signed Entries & Transfers
+
+- **Single signed model:** Every financial movement is a nonzero signed entry (`+` incoming, `-` outgoing).
+- **External transactions:** Represent money entering or leaving the system (e.g., salary `+`, groceries `-`). Each carries a simple `label` (e.g., `"Income"`, `"Groceries"`), `date`, optional `note`, and `created_by` / `updated_by` / `updated_at` metadata. Only external transactions change `system_total`.
+- **Internal transfers:** Atomic two-leg movements (`-X` from source bucket, `+X` to destination bucket) sharing a `transfer_group`, with blank `label`.
+  - Works between distinct buckets in the same account (account `calculated_balance` is implicitly unchanged) or between buckets in two different same-currency accounts (`calculated_balance` moves between accounts).
+  - Always preserves `system_total`.
+  - Cross-account transfers appear as linked actual cash transactions in **both** account histories with clear source/destination account and bucket labels.
+  - Cross-currency transfers are blocked in v1 (no FX conversion).
+
+## 4. Editing & Deletion
+
+- Practical household budgeting workflow: **no** heavy change-request or mandatory reversal workflow.
+- Transactions and transfers can be **edited or deleted directly**.
+- Editing or deleting an internal transfer always updates or removes **both legs atomically** so balances can never drift out of sync.
+- Entries track `created_by`, `updated_by`, and `updated_at`.
+
+## 5. Actual Bank Balance Snapshots & Gap Reconciliation
+
+- Users record real bank balances as timestamped `ActualBankBalanceSnapshot` entries per account (with optional `note` and `created_by`).
+- Dashboard and account views display **Actual vs. Calculated** side by side along with the **Gap** (`actual - calculated`).
+- Saving a snapshot **never** mutates the ledger automatically.
+- Users can inspect the full snapshot change history per account and **roll back / revert** mistaken snapshots.
+- An optional one-click **"Book Adjustment"** helper lets the user explicitly post a signed external adjustment entry into a chosen bucket to close a gap.
+
+## 6. Recurring Transactions & On-Demand Templates
+
+- **On-demand templates:** Reusable templates for both external transactions (e.g., routine groceries) and internal bucket-to-bucket transfers. Execute anytime with optional tweaks before booking; templates never post on their own.
+- **Scheduled recurring rules:** Support **both** external transactions (e.g., monthly salary `+`, fixed bills `-`) and internal bucket-to-bucket transfers (e.g., monthly transfer into a cost-of-living bucket).
+  - **Per-rule posting mode:**
+    - **Manual:** appears on a due list with explicit **Post** or **Skip** actions.
+    - **Automatic:** posted by a background UTC scheduler through the **same idempotent posting service**.
+  - **Recurrence rules (UTC):**
+    - Frequencies: **daily**, **weekly**, **monthly**, and **yearly**.
+    - **Monthly anchor:** `Jan 31 -> Feb 28 (or 29) -> Mar 31` (anchored to the original intended day, no drift).
+    - **Yearly leap-day anchor:** `Feb 29 -> Feb 28` in non-leap years `-> Feb 29` in leap years.
+    - **Skip:** posts nothing and does not stop future occurrences.
+    - **Edits:** editing a rule affects future occurrences only; already-posted entries remain unchanged.
+  - Both Manual and Automatic posting require uniqueness/idempotency under retries and concurrency. Scheduler operational details (technology, interval, missed-run policy, time-of-day) will be finalized in Milestone 3 (`0.3.0`).
+
+## 7. Budget Monitoring & Insights
+
+- Buckets are used to monitor spending, spot changes in behavior and costs over time, and see whether the household budget matches income, runs short, or leaves room for savings.
+- Period summaries compare total external income, total external spending, and net savings/shortfall, alongside per-bucket trends and searchable transaction history.
+
+## 8. Timezones
+
+- All storage, calculations, recurrence/due checks, scheduling, and execution use **UTC (`UTC+00:00`)** with timezone-aware datetimes.
+- A settings preference selects a **display timezone** used strictly for UI presentation; it never alters stored instants, recurrence schedules, or financial values.
+
+## 9. Architecture, Stack, Build & Deployment
+
+- **Stack:** Python `3.15`, Django `6.1`, SQLite, Django Templates, HTMX 2, Alpine.js, Tailwind CSS.
+- **Modular monolith:**
+  - `peculium/` — Django project settings, URLs, WSGI/ASGI.
+  - `ledger/` — Financial models, validations, services, selectors, timezones, and `audit_invariants`.
+  - `web/` *(planned in Milestone 1)* — HTTP forms, views, templates, and locally served static assets. Financial rules and calculations stay in `ledger/`, never in views, templates, or Alpine.js.
+- **Horreum-style build & Docker Compose (from Milestone 1 / `0.1.0`):**
+  - **Base image:** `python:3.15-slim` (matching Horreum's `python:3.15.3-slim`), non-root user `peculium` (UID/GID `1000`), `WORKDIR /app`, `PECULIUM_DATA_DIR=/data` on named volume `peculium_data:/data`.
+  - **Packaging:** `pyproject.toml` with `setuptools` backend and runtime dependencies `Django`, `gunicorn`, `whitenoise`, and `tzdata`; installed in Docker via `pip install --no-cache-dir .`.
+  - **Static assets & Tailwind CSS (zero Node.js):**
+    - Vendor pinned `static/vendor/htmx.min.js` and `static/vendor/alpine.min.js` locally.
+    - Compile Tailwind CSS using the **standalone Tailwind CSS CLI binary** (no Node.js/npm) into `static/css/peculium.css`.
+    - Run `collectstatic --noinput` during `docker build` using `SECRET_KEY=build-only-placeholder` and temporary `PECULIUM_DATA_DIR=/tmp/peculium-build`, then remove `/tmp/peculium-build`.
+    - Serve static assets with **WhiteNoise** (`whitenoise.storage.CompressedManifestStaticFilesStorage` in production, `StaticFilesStorage` in `DEBUG`/`TESTING`).
+  - **Persisted `SECRET_KEY`:** If `SECRET_KEY` env var is unset, auto-generate with `get_random_secret_key()` and persist to `/data/.secret_key` (`0600`).
+  - **SQLite:** Stored at `/data/db.sqlite3` with WAL mode and `timeout: 20`; single SQLite writer/replica in deployment.
+  - **Entrypoint (`docker/entrypoint.sh`):** Runs `python manage.py migrate --noinput`, optional background scheduler loop (Milestone 3+), and `exec gunicorn peculium.wsgi:application --bind "0.0.0.0:${PORT:-8000}" --workers "${GUNICORN_WORKERS:-1}" --threads "${GUNICORN_THREADS:-4}" --access-logfile - --error-logfile -`.
+  - **Healthcheck:** Built-in Dockerfile `HEALTHCHECK` hitting `http://127.0.0.1:8000/health/` via `python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/', timeout=3)"` (no `curl` required).
+  - **Compose & config files:** `docker-compose.yml`, `.env.example`, and `.dockerignore` exposing `PECULIUM_PORT`, `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`, `USE_X_FORWARDED_HOST` + trusted reverse-proxy allowlist, optional `SECRET_KEY`, `DEBUG`, and `TZ`.
+- **Auth & security:**
+  - Browser-based, single-use, race-safe first-run admin setup; login required for all financial pages and mutations.
+  - Explicit `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`, secure session/CSRF cookies, and optional HTTPS redirect/HSTS.
+  - Configurable trusted reverse proxy allowlist and proxy-header settings; never blindly trust arbitrary `X-Forwarded-*` headers.
+  - No secrets, real databases, backups, or financial payloads in git, images, or logs.
+- **UI & PWA:** Desktop-first, usable down to `360 px` phone width. Installable PWA (manifest, local icons, versioned service worker) in Milestone 5 (`0.5.0`).
+
+## 10. Known SQLite & ORM Boundaries
+
+- **Transfer-group integrity:** Balanced two-leg completeness is enforced by services and detected by `audit_invariants`, not purely by SQLite constraints. Direct ORM writes can bypass group-level rules.
+- **SQLite numeric rounding:** Direct ORM writes to SQLite can round values like `Decimal("1.001")` to `1.00`; service and form validation is authoritative.
+- **Single writer:** SQLite runs with one writer/replica in deployment. Do not rely on `select_for_update()` for row locking in SQLite.
+
+## 11. Unscheduled Backlog & Open Questions
+
+**Unscheduled / Post-v1:**
+- Per-user account and bucket permissions / visibility rules (private vs. shared accounts, read-only members).
+- Additional currencies beyond EUR and FX conversion.
+- Bank integrations and statement imports (e.g., CSV, CAMT).
+- Read-only offline PWA mode (if later approved: no cached authenticated financial HTML by default, no silent offline POST queue).
+- Optional bucket target amounts / monthly budget caps.
+
+**Open questions:**
+1. License choice and public-release timing.
+2. Backup schedule, retention, encryption, and final export format details.
+3. Post-v1 offline-caching policy (non-blocking).
