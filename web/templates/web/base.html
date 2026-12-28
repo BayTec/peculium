@@ -8,56 +8,55 @@
   <script src="{% static 'vendor/htmx.min.js' %}" defer></script>
   <script src="{% static 'vendor/alpine.min.js' %}" defer></script>
 </head>
-<body class="min-h-screen bg-slate-50 text-slate-900">
+<body>
   {% if user.is_authenticated %}
-  <header class="border-b border-slate-200 bg-white" x-data="{ open: false }">
-    <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
-      <div class="flex items-center gap-6 min-w-0">
-        <a href="{% url 'dashboard' %}" class="flex items-center gap-2 font-semibold tracking-tight text-slate-900 shrink-0">
-          <span class="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-700 text-sm font-bold text-white">P</span>
+  <header class="topbar" x-data="{ open: false }">
+    <div class="container topbar-inner">
+      <div class="topbar-left">
+        <a href="{% url 'dashboard' %}" class="brand">
+          <span class="brand-mark">P</span>
           <span>Peculium</span>
         </a>
-        <nav class="hidden md:flex items-center gap-1 text-sm font-medium text-slate-600">
-          <a href="{% url 'dashboard' %}" class="rounded-md px-3 py-1.5 hover:bg-slate-100 hover:text-slate-900">Dashboard</a>
-          <a href="{% url 'transaction_create' %}" class="rounded-md px-3 py-1.5 hover:bg-slate-100 hover:text-slate-900">New transaction</a>
-          <a href="{% url 'transfer_create' %}" class="rounded-md px-3 py-1.5 hover:bg-slate-100 hover:text-slate-900">New transfer</a>
+        <nav class="nav-links" aria-label="Main navigation">
+          <a href="{% url 'dashboard' %}" class="nav-link">Dashboard</a>
+          <a href="{% url 'transaction_create' %}" class="nav-link">New transaction</a>
+          <a href="{% url 'transfer_create' %}" class="nav-link">New transfer</a>
           {% if user.is_staff or user.is_superuser %}
-          <a href="{% url 'household_users' %}" class="rounded-md px-3 py-1.5 hover:bg-slate-100 hover:text-slate-900">Household</a>
+          <a href="{% url 'household_users' %}" class="nav-link">Household</a>
           {% endif %}
         </nav>
       </div>
 
-      <div class="hidden md:flex items-center gap-3 text-sm">
-        <span class="text-slate-500 truncate max-w-44">{{ user.username }}</span>
-        <form method="post" action="{% url 'logout' %}">
+      <div class="topbar-actions">
+        <span class="topbar-user truncate">{{ user.username }}</span>
+        <form method="post" action="{% url 'logout' %}" class="inline-form">
           {% csrf_token %}
-          <button type="submit" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100">
+          <button type="submit" class="btn btn-secondary">
             Sign out
           </button>
         </form>
       </div>
 
-      <button type="button" @click="open = !open" aria-label="Toggle menu"
-        class="inline-flex md:hidden items-center justify-center rounded-lg border border-slate-300 p-2 text-slate-700 hover:bg-slate-100">
-        <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+      <button type="button" @click="open = !open" aria-label="Toggle menu" class="menu-toggle">
+        <svg class="icon-sm" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <path x-show="!open" stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
-          <path x-show="open" stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          <path x-show="open" x-cloak stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
         </svg>
       </button>
     </div>
 
-    <nav x-show="open" x-transition class="md:hidden border-t border-slate-200 bg-white px-4 py-3 space-y-1 text-sm font-medium text-slate-700">
-      <a href="{% url 'dashboard' %}" class="block rounded-md px-3 py-2 hover:bg-slate-100">Dashboard</a>
-      <a href="{% url 'transaction_create' %}" class="block rounded-md px-3 py-2 hover:bg-slate-100">New transaction</a>
-      <a href="{% url 'transfer_create' %}" class="block rounded-md px-3 py-2 hover:bg-slate-100">New transfer</a>
+    <nav x-show="open" x-cloak x-transition class="mobile-nav" aria-label="Mobile navigation">
+      <a href="{% url 'dashboard' %}" class="mobile-nav-link">Dashboard</a>
+      <a href="{% url 'transaction_create' %}" class="mobile-nav-link">New transaction</a>
+      <a href="{% url 'transfer_create' %}" class="mobile-nav-link">New transfer</a>
       {% if user.is_staff or user.is_superuser %}
-      <a href="{% url 'household_users' %}" class="block rounded-md px-3 py-2 hover:bg-slate-100">Household users</a>
+      <a href="{% url 'household_users' %}" class="mobile-nav-link">Household users</a>
       {% endif %}
-      <div class="mt-2 pt-2 border-t border-slate-200 flex items-center justify-between gap-3 px-3">
-        <span class="text-slate-500 truncate">{{ user.username }}</span>
-        <form method="post" action="{% url 'logout' %}">
+      <div class="mobile-nav-footer">
+        <span class="text-muted truncate">{{ user.username }}</span>
+        <form method="post" action="{% url 'logout' %}" class="inline-form">
           {% csrf_token %}
-          <button type="submit" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100">
+          <button type="submit" class="btn btn-secondary">
             Sign out
           </button>
         </form>
@@ -66,11 +65,11 @@
   </header>
   {% endif %}
 
-  <main class="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+  <main class="container page-main">
     {% if messages %}
-    <div class="mb-5 space-y-2" role="status">
+    <div class="messages" role="status">
       {% for message in messages %}
-      <div class="rounded-lg border px-4 py-3 text-sm {% if message.tags == 'error' %}border-red-200 bg-red-50 text-red-800{% elif message.tags == 'success' %}border-emerald-200 bg-emerald-50 text-emerald-800{% else %}border-slate-200 bg-white text-slate-700{% endif %}">
+      <div class="alert {% if message.tags == 'error' %}alert-danger{% elif message.tags == 'success' %}alert-success{% elif message.tags == 'warning' %}alert-warning{% else %}alert-info{% endif %}">
         {{ message }}
       </div>
       {% endfor %}

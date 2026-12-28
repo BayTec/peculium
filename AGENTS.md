@@ -1,23 +1,23 @@
 # AGENTS.md — Peculium contributor guide
 
-Peculium is pre-alpha at a clean pre-M1 (`0.0.0`) baseline: the `ledger/` domain core is refactored and verified against [docs/SPEC.md](docs/SPEC.md), with a fresh `0001_initial` migration. **Milestone 1 (`0.1.0`)** builds forward with the `web/` UI, household auth, and Horreum-style Docker Compose deployment. Read [docs/SPEC.md](docs/SPEC.md) and [docs/ROADMAP.md](docs/ROADMAP.md) before changing scope or architecture.
+Peculium is pre-alpha at **Milestone 1 (`0.1.0`)**: the `ledger/` domain core, `web/` UI, household auth, and Horreum-style Docker Compose deployment are implemented and verified against [docs/SPEC.md](docs/SPEC.md). **Milestone 2 (`0.2.0`)** builds forward with actual bank balance snapshots, history/rollback, and gap adjustment. Read [docs/SPEC.md](docs/SPEC.md) and [docs/ROADMAP.md](docs/ROADMAP.md) before changing scope or architecture.
 
 ## Verification commands
 
 ```bash
 .venv/bin/python manage.py check
 .venv/bin/python manage.py makemigrations --check --dry-run
-.venv/bin/python manage.py test
+.venv/bin/python manage.py test -v 2
 .venv/bin/python manage.py audit_invariants  # requires a migrated database
 ```
 
-Equivalent `uv run python ...` commands work after `uv sync`. No linter, typechecker, browser-test, or CI config exists yet—do not claim unrun checks passed.
+Local setup matches Horreum: `python3 -m venv .venv && .venv/bin/pip install -e . && .venv/bin/python manage.py migrate` (standard `pyproject.toml`, no lockfile required). No linter, typechecker, browser-test, or CI config exists yet—do not claim unrun checks passed.
 
 ## Architecture & build boundaries
 
 - `peculium/` — Django project settings, URLs, WSGI/ASGI.
 - `ledger/` — Financial models, validations, services, selectors, UTC timezone helpers, and `audit_invariants`.
-- `web/` *(planned in Milestone 1 / `0.1.0`)* — HTTP forms, views, Django Templates, and locally served static assets (vendored HTMX 2, Alpine.js, standalone Tailwind CSS CLI output via WhiteNoise; zero Node.js).
+- `web/` — HTTP forms, views, Django Templates, and locally served static assets (vendored HTMX 2 and Alpine.js 3, plus a single hand-written stylesheet `web/static/css/peculium.css` using CSS custom properties and `@media (prefers-color-scheme: dark)` via WhiteNoise; zero external build toolchains).
 
 Keep financial rules, calculations, and invariants inside `ledger/`. Views, templates, and Alpine.js must not compute balances or bypass services. Follow the Horreum-style single-container Docker build described in [docs/SPEC.md](docs/SPEC.md).
 

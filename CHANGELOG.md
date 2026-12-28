@@ -2,6 +2,13 @@
 
 All notable changes to Peculium are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- Removed Tailwind CSS (`web/static_src/input.css`) in favor of a single hand-written stylesheet (`web/static/css/peculium.css`) using CSS custom properties (`:root`) and `@media (prefers-color-scheme: dark)` with semantic classes across all `web/` templates (zero external build toolchains).
+- Added `x-cloak` on the Alpine.js mobile navigation menu and icon toggle in `web/templates/web/base.html` to prevent initial flash.
+- Aligned packaging and container setup with Horreum: `setuptools>=75`, `requires-python = ">=3.15"`, removed `uv.lock`, and pinned Dockerfile base image to `python:3.15.3-slim` (keeping `GUNICORN_WORKERS=1` for SQLite single-writer safety).
+
 ## [0.1.0] - 2026-12-28
 
 Milestone 1: Web UI, Household Auth & Horreum-Style Docker Compose.

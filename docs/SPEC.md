@@ -1,6 +1,6 @@
 # Peculium Specification
 
-Status: **pre-alpha (clean pre-M1 baseline)**. The `ledger/` domain core is refactored and verified against this specification with a fresh `0001_initial` migration. **Milestone 1 (`0.1.0`)** builds forward with the `web/` UI, household auth, and Docker Compose deployment. See [ROADMAP.md](ROADMAP.md) for sequencing, versioning, and the end-of-milestone checklist.
+Status: **pre-alpha (`0.1.0`)**. Milestone 1 (`0.1.0`) is complete with the `ledger/` domain core, `web/` UI, household auth, and Horreum-style Docker Compose deployment. **Milestone 2 (`0.2.0`)** is next. See [ROADMAP.md](ROADMAP.md) for sequencing, versioning, and the end-of-milestone checklist.
 
 ## 1. Household, Accounts & Buckets
 
@@ -69,22 +69,23 @@ Status: **pre-alpha (clean pre-M1 baseline)**. The `ledger/` domain core is refa
 
 ## 9. Architecture, Stack, Build & Deployment
 
-- **Stack:** Python `3.15`, Django `6.1`, SQLite, Django Templates, HTMX 2, Alpine.js, Tailwind CSS.
+- **Stack:** Python `>=3.15`, Django `6.1`, SQLite, Django Templates, HTMX 2, Alpine.js, single hand-written stylesheet (`peculium.css`) using CSS custom properties and `@media (prefers-color-scheme: dark)` (zero external build toolchains: no Tailwind, no PostCSS, no Node.js/npm, no bundler).
 - **Modular monolith:**
   - `peculium/` — Django project settings, URLs, WSGI/ASGI.
   - `ledger/` — Financial models, validations, services, selectors, timezones, and `audit_invariants`.
-  - `web/` *(planned in Milestone 1)* — HTTP forms, views, templates, and locally served static assets. Financial rules and calculations stay in `ledger/`, never in views, templates, or Alpine.js.
-- **Horreum-style build & Docker Compose (from Milestone 1 / `0.1.0`):**
-  - **Base image:** `python:3.15-slim` (matching Horreum's `python:3.15.3-slim`), non-root user `peculium` (UID/GID `1000`), `WORKDIR /app`, `PECULIUM_DATA_DIR=/data` on named volume `peculium_data:/data`.
-  - **Packaging:** `pyproject.toml` with `setuptools` backend and runtime dependencies `Django`, `gunicorn`, `whitenoise`, and `tzdata`; installed in Docker via `pip install --no-cache-dir .`.
-  - **Static assets & Tailwind CSS (zero Node.js):**
+  - `web/` — HTTP forms, views, templates, and locally served static assets. Financial rules and calculations stay in `ledger/`, never in views, templates, or Alpine.js.
+- **Horreum-style build & Docker Compose:**
+  - **Base image:** `python:3.15.3-slim`, non-root user `peculium` (UID/GID `1000`), `WORKDIR /app`, `PECULIUM_DATA_DIR=/data` on named volume `peculium_data:/data`.
+  - **Packaging:** Standard `pyproject.toml` with `setuptools>=75` (`setuptools.build_meta`) and runtime dependencies `Django`, `gunicorn`, `whitenoise`, and `tzdata`; installed via `pip install --no-cache-dir .` (no lockfile required).
+  - **Static assets (zero external build toolchains):**
     - Vendor pinned `static/vendor/htmx.min.js` and `static/vendor/alpine.min.js` locally.
-    - Compile Tailwind CSS using the **standalone Tailwind CSS CLI binary** (no Node.js/npm) into `static/css/peculium.css`.
+    - Maintain a single hand-written stylesheet `static/css/peculium.css` using CSS custom properties (`:root`) and `@media (prefers-color-scheme: dark)` (no Tailwind, no PostCSS, no Node.js/npm, no bundler).
     - Run `collectstatic --noinput` during `docker build` using `SECRET_KEY=build-only-placeholder` and temporary `PECULIUM_DATA_DIR=/tmp/peculium-build`, then remove `/tmp/peculium-build`.
     - Serve static assets with **WhiteNoise** (`whitenoise.storage.CompressedManifestStaticFilesStorage` in production, `StaticFilesStorage` in `DEBUG`/`TESTING`).
+  - **Charts & icons:** Server-rendered inline SVGs (no JS charting library) when insights and PWA arrive in Milestones 4–5.
   - **Persisted `SECRET_KEY`:** If `SECRET_KEY` env var is unset, auto-generate with `get_random_secret_key()` and persist to `/data/.secret_key` (`0600`).
   - **SQLite:** Stored at `/data/db.sqlite3` with WAL mode and `timeout: 20`; single SQLite writer/replica in deployment.
-  - **Entrypoint (`docker/entrypoint.sh`):** Runs `python manage.py migrate --noinput`, optional background scheduler loop (Milestone 3+), and `exec gunicorn peculium.wsgi:application --bind "0.0.0.0:${PORT:-8000}" --workers "${GUNICORN_WORKERS:-1}" --threads "${GUNICORN_THREADS:-4}" --access-logfile - --error-logfile -`.
+  - **Entrypoint (`docker/entrypoint.sh`):** Runs `python manage.py migrate --noinput`, an optional lightweight background shell loop for periodic tasks in Milestone 3+ (no Celery/Redis/cron daemon), and `exec gunicorn peculium.wsgi:application --bind "0.0.0.0:${PORT:-8000}" --workers "${GUNICORN_WORKERS:-1}" --threads "${GUNICORN_THREADS:-4}" --access-logfile - --error-logfile -`.
   - **Healthcheck:** Built-in Dockerfile `HEALTHCHECK` hitting `http://127.0.0.1:8000/health/` via `python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/', timeout=3)"` (no `curl` required).
   - **Compose & config files:** `docker-compose.yml`, `.env.example`, and `.dockerignore` exposing `PECULIUM_PORT`, `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`, `USE_X_FORWARDED_HOST` + trusted reverse-proxy allowlist, optional `SECRET_KEY`, `DEBUG`, and `TZ`.
 - **Auth & security:**

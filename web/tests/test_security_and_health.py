@@ -2,6 +2,8 @@ import stat
 import tempfile
 from pathlib import Path
 
+from django.conf import settings
+from django.contrib.staticfiles import finders
 from django.http import HttpResponse
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
@@ -73,3 +75,12 @@ class SecurityAndHealthTests(TestCase):
             self.assertEqual(mode, 0o600)
             second = _load_or_create_secret_key(key_path)
             self.assertEqual(first, second)
+
+    def test_handwritten_stylesheet_present_without_tailwind(self):
+        css_path = finders.find("css/peculium.css")
+        self.assertIsNotNone(css_path)
+        content = Path(css_path).read_text(encoding="utf-8")
+        self.assertIn(":root", content)
+        self.assertIn("prefers-color-scheme: dark", content)
+        self.assertNotIn('@import "tailwindcss"', content)
+        self.assertFalse((settings.BASE_DIR / "web" / "static_src").exists())

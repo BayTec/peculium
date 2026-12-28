@@ -6,9 +6,9 @@ A household-oriented bank, money, and budget manager. Budgets are virtual **buck
 
 ## Stack
 
-- **Backend:** Python 3.15, Django 6.1, SQLite (WAL mode), Gunicorn, WhiteNoise
-- **Frontend:** Django Templates, vendored HTMX 2 & Alpine.js 3, Tailwind CSS compiled via the standalone CLI binary (zero Node.js)
-- **Deployment:** Single-container non-root Docker Compose (`python:3.15-slim`, `/data` volume, auto-persisted `/data/.secret_key`)
+- **Backend:** Python >=3.15, Django 6.1, SQLite (WAL mode), Gunicorn, WhiteNoise
+- **Frontend:** Django Templates, vendored HTMX 2 & Alpine.js 3, single hand-written stylesheet (`peculium.css`) with CSS custom properties and dark mode (zero external build toolchains)
+- **Deployment:** Single-container non-root Docker Compose (`python:3.15.3-slim`, `/data` volume, auto-persisted `/data/.secret_key`)
 
 ## Docker Compose deployment
 
@@ -23,14 +23,8 @@ Open `http://localhost:8000` to complete the single-use first-run household admi
 ## Local development
 
 ```bash
-.venv/bin/python manage.py migrate
+python3 -m venv .venv && .venv/bin/pip install -e . && .venv/bin/python manage.py migrate
 DEBUG=true .venv/bin/python manage.py runserver
-```
-
-To rebuild `web/static/css/peculium.css` after changing template classes, run the standalone Tailwind CSS CLI binary:
-
-```bash
-tailwindcss -i web/static_src/input.css -o web/static/css/peculium.css --minify
 ```
 
 ## Verification commands
@@ -38,7 +32,7 @@ tailwindcss -i web/static_src/input.css -o web/static/css/peculium.css --minify
 ```bash
 .venv/bin/python manage.py check
 .venv/bin/python manage.py makemigrations --check --dry-run
-.venv/bin/python manage.py test
+.venv/bin/python manage.py test -v 2
 .venv/bin/python manage.py audit_invariants  # requires a migrated database
 ```
 

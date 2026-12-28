@@ -6,14 +6,13 @@ Milestones are numbered starting at **Milestone 1** and map directly to pre-1.0 
 
 All requirements, invariants, and build details are defined in [SPEC.md](SPEC.md).
 
-## Current Baseline (Pre-M1, `0.0.0`)
+## Current Status (`0.1.0`)
 
-The `ledger/` domain core is already refactored and verified against [SPEC.md](SPEC.md) with a single clean `0001_initial` migration and passing unit tests:
+Milestone 1 (`0.1.0`) is complete with the `ledger/` domain core, `web/` UI, household auth, and Horreum-style Docker Compose deployment:
 - `BankAccount`, `Bucket` (no forced `Unallocated/Available` bucket), signed `LedgerEntry` (`date`, `label`, `note`, `transfer_group`, `created_by`, `updated_by`, `updated_at`), `ActualBankBalanceSnapshot` (`note`, `created_by`), and `DisplayTimezonePreference`.
 - Services for account/bucket rename, archive/unarchive, empty-delete; external entry CRUD; atomic 2-leg bucket-to-bucket transfer create/update/delete; snapshot create/delete (rollback).
 - Currency-scoped selectors (including `actual_balance`, `gap`, and negative-balance warnings), UTC display-timezone helpers, and `audit_invariants`.
-
-**Milestone 1 (`0.1.0`) develops forward only** — no prototype refactoring needed.
+- `web/` UI with first-run household setup, login/logout, admin household user management, dashboard, and account/bucket/transaction/transfer CRUD.
 
 | Milestone | Version | Status | Focus |
 | --- | --- | --- | --- |
@@ -31,13 +30,13 @@ The `ledger/` domain core is already refactored and verified against [SPEC.md](S
 *Goal: Deploy via `docker compose up -d --build`, complete first-run setup, add household users, manage accounts & buckets, and book/edit/delete external transactions and bucket-to-bucket transfers.*
 
 - **Build `web/`:**
-  - Django Templates + locally vendored `htmx.min.js` & `alpine.min.js` + Tailwind CSS compiled via the **standalone Tailwind CSS CLI binary** (zero Node.js), served with WhiteNoise (desktop-first, usable at `360 px`).
+  - Django Templates + locally vendored `htmx.min.js` & `alpine.min.js` + single hand-written stylesheet `web/static/css/peculium.css` using CSS custom properties and `@media (prefers-color-scheme: dark)` (zero external build toolchains), served with WhiteNoise (desktop-first, usable at `360 px`).
   - Single-use, race-safe browser first-run admin setup (`/setup/`).
   - Login/logout + household user management (admin adds/manages household users; all share household data in v1).
   - Dashboard (system total, bank accounts, buckets, negative-balance warnings) and CRUD for accounts, buckets, external transactions, and bucket-to-bucket transfers (same-account and cross-account, visible in both account histories).
 - **Horreum-style Docker Compose & production security from day one:**
   - `pyproject.toml` (`setuptools` backend, `Django`, `gunicorn`, `whitenoise`, `tzdata`).
-  - Single non-root `Dockerfile` (`python:3.15-slim`, user `peculium` UID/GID `1000`, build-time `collectstatic`, Python `HEALTHCHECK` on `/health/`).
+  - Single non-root `Dockerfile` (`python:3.15.3-slim`, user `peculium` UID/GID `1000`, build-time `collectstatic`, Python `HEALTHCHECK` on `/health/`).
   - `docker/entrypoint.sh` (startup migrations + Gunicorn), `docker-compose.yml` (`peculium_data:/data` volume, WAL SQLite, auto-persisted `/data/.secret_key`), `.env.example`, and `.dockerignore`.
   - Env-driven `SECRET_KEY`, `DEBUG=False`, `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`, secure cookies, and configurable trusted reverse proxy allowlist (tested against spoofed `X-Forwarded-*` headers).
   - Create `CHANGELOG.md` and record `0.1.0`.
