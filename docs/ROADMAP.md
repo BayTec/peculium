@@ -6,14 +6,15 @@ Milestones are numbered starting at **Milestone 1** and map directly to pre-1.0 
 
 All requirements, invariants, and build details are defined in [SPEC.md](SPEC.md).
 
-## Current Status (`0.4.0`)
+## Current Status (`0.5.0`)
 
-Milestone 4 (`0.4.0`) is complete with budget insights, spending/balance trends, server-rendered inline SVG charts, composable transaction search/filtering, and a dedicated archive view on top of the `ledger/` domain core, `web/` UI, snapshots/reconciliation, templates, UTC recurring rules, display-timezone UI, and Horreum-style Docker Compose deployment:
-- `LedgerEntry` `date` index (`ledger_entry_date_idx`) for fast period queries and filtering.
-- Read-only `ledger/insights.py` with UTC calendar period resolution (`month`, `last_3m`, `last_6m`, `last_12m`, `ytd`, `custom`), `period_summary` (external income, external spending, net savings/shortfall, savings rate, period-over-period deltas, per-bucket breakdown), `monthly_cashflow_trend`, `bucket_trend` (including transfers in closing balances), and transfer-deduplicated `search_ledger_entries`.
-- `ledger.selectors.archive_read_model` surfacing archived accounts/buckets with balances, negative warnings, snapshot gaps, counts, and empty-delete eligibility.
-- Pure-Python `Decimal` inline SVG chart builders (`web/charts.py`) and accessible template partials (`chart_cashflow.html`, `chart_bucket_spending.html`, `chart_bucket_balance.html`) with light/dark CSS custom properties and zero JS charting libraries.
-- `web/` UI for `/insights/` (period presets, summary cards, monthly cashflow SVG + table, per-bucket breakdown, bucket trend inspector), `/transactions/` (full-match summary, multi-filter form, HTMX partial swap, pagination preserving query params), `/archive/` (archived accounts & buckets with inline Unarchive/Delete returning to `/archive/`), and trend charts on `/buckets/<pk>/`.
+Milestone 5 (`0.5.0`) is complete with installable PWA support, mobile/desktop polish, and a thumb-friendly quick-entry flow on top of the `ledger/` domain core, `web/` UI, snapshots/reconciliation, templates, UTC recurring rules, display-timezone UI, insights/trends/search, archive view, and Horreum-style Docker Compose deployment:
+- Local PWA icons (`web/static/icons/icon.svg`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) and standalone non-financial offline fallback page (`web/static/pwa/offline.html`).
+- Public root-scope `GET /manifest.webmanifest` (`application/manifest+json`, `Cache-Control: no-cache`, same-origin `id`/`start_url`/`scope`, shortcuts to `/quick/`, `/quick/?tab=transfer`, and `/quick/?tab=templates`, WhiteNoise-compatible `static()` URLs) and versioned `GET /sw.js` (`Service-Worker-Allowed: /`, `Cache-Control: no-cache`, caching `/static/` assets only — never caching authenticated financial HTML and never queueing offline `POST`s).
+- Deferred `web/static/js/pwa.js` registering `/sw.js`, handling `beforeinstallprompt` / `appinstalled` / standalone status on `/settings/` and mobile drawer, and toggling a live offline notice banner.
+- Read-only `ledger.selectors.recent_external_labels` feeding `<datalist id="recent-labels">` autocomplete suggestions on `/quick/` and external transaction forms.
+- Fast `/quick/` routine booking flow (instant Expense/Income, Transfer with 1-tap bucket swap, and Templates launch tabs, large decimal amount input first, collapsible Date/Note, `Save & add another`, and safe `next` return on template execution).
+- Desktop & phone (`360 px`) polish: active-route `aria-current="page"` navigation states via `web.context_processors.ui_context`, sticky topbar with `+ Quick`, fixed `< 768px` mobile bottom navigation bar with safe-area insets, iOS Safari 16px input anti-zoom rules, `>= 44px` mobile touch targets, compact table padding, and PWA installation status card on `/settings/`.
 
 | Milestone | Version | Status | Focus |
 | --- | --- | --- | --- |
@@ -21,8 +22,8 @@ Milestone 4 (`0.4.0`) is complete with budget insights, spending/balance trends,
 | **Milestone 2** | `0.2.0` | **Done** | Actual bank balance snapshots, history/rollback & gap adjustment |
 | **Milestone 3** | `0.3.0` | **Done** | Recurring transactions (external & transfers) & on-demand templates |
 | **Milestone 4** | `0.4.0` | **Done** | Budget insights, spending trends & search/filtering |
-| **Milestone 5** | `0.5.0` | **Next** | Installable PWA & mobile polish |
-| **Milestone 6** | `0.6.0` | Planned | Backups, exports, CI & public repo prep |
+| **Milestone 5** | `0.5.0` | **Done** | Installable PWA & mobile polish |
+| **Milestone 6** | `0.6.0` | **Next** | Backups, exports, CI & public repo prep |
 
 ---
 

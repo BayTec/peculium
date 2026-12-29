@@ -3,7 +3,7 @@
 {% block content %}
 <div class="narrow-page stack">
   <div>
-    <a href="{% url 'template_list' %}" class="back-link">← Templates</a>
+    <a href="{% if next %}{{ next }}{% else %}{% url 'template_list' %}{% endif %}" class="back-link">← {% if next %}Back{% else %}Templates{% endif %}</a>
     <h1 class="page-title">Run template: {{ template.name }}</h1>
     <p class="page-subtitle">
       {% if template.amount is None %}
@@ -17,6 +17,7 @@
   <div class="card card-padded" {% if is_external %}x-data="{ direction: '{{ form.direction.value|default:"expense"|escapejs }}' }"{% endif %}>
     <form method="post" class="form-stack">
       {% csrf_token %}
+      {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
 
       {% if form.non_field_errors %}
       <div class="alert alert-danger alert-compact">{{ form.non_field_errors|join:" " }}</div>
@@ -63,7 +64,7 @@
         <button type="submit" class="btn btn-primary">
           {% if is_external %}Book transaction{% else %}Book transfer{% endif %}
         </button>
-        <a href="{% url 'template_list' %}" class="btn btn-secondary">Cancel</a>
+        <a href="{% if next %}{{ next }}{% else %}{% url 'template_list' %}{% endif %}" class="btn btn-secondary">Cancel</a>
       </div>
     </form>
   </div>

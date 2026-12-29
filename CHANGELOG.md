@@ -2,6 +2,24 @@
 
 All notable changes to Peculium are documented in this file.
 
+## [0.5.0] - 2026-12-29
+
+Milestone 5: Installable PWA & Mobile Polish.
+
+### Added
+- Local PWA icons under `web/static/icons/` (`icon.svg`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) and standalone non-financial offline page `web/static/pwa/offline.html`.
+- Public root-scope `GET /manifest.webmanifest` (`application/manifest+json; charset=utf-8`, `Cache-Control: no-cache`, same-origin `id`/`start_url`/`scope: "/"`, `standalone` display, local icons, and shortcuts for `/quick/`, `/quick/?tab=transfer`, and `/quick/?tab=templates`) resolving hashed WhiteNoise URLs via `static()`.
+- Versioned `GET /sw.js` (`Service-Worker-Allowed: /`, `Cache-Control: no-cache`) precaching only `/static/` assets, cleaning stale caches on activate, ignoring non-`GET`/cross-origin requests, never caching navigation HTML responses, and falling back to static `pwa/offline.html` when offline.
+- Deferred `web/static/js/pwa.js` registering `/sw.js`, handling `beforeinstallprompt` / `appinstalled` / standalone status on `/settings/` and mobile drawer, and toggling a live offline banner.
+- Read-only `ledger.selectors.recent_external_labels` powering `<datalist id="recent-labels">` autocomplete on `/quick/` and external transaction forms.
+- Fast `/quick/` routine booking flow (`web/templates/web/quick_entry.html`) with Expense/Income, Transfer (with 1-tap bucket swap), and Templates launch tabs, large decimal amount input first, collapsible Date/Note details, and `Save & add another`.
+- Active-route navigation tracking (`active_nav`) in `web/context_processors.py`, sticky topbar with `+ Quick`, fixed `< 768px` mobile bottom navigation bar with safe-area insets, and PWA installation status card on `web/templates/web/settings.html`.
+- Tests in `web/tests/test_pwa_and_mobile.py` (including PNG signature/IHDR dimension checks, `CompressedManifestStaticFilesStorage` verification, and trusted HTTPS proxy tests) and selector tests in `ledger/tests/test_selectors.py`.
+
+### Changed
+- Added `next` safe-redirect support to `template_run_view` and `web/templates/web/template_run.html`.
+- Polished `web/static/css/peculium.css`: removed duplicate `.card-padded` rule, added safe-area inset handling and `overscroll-behavior-y: contain`, prevented iOS Safari input zoom with 16px form controls on `< 640px`, enforced `>= 44px` mobile touch targets, tightened `< 640px` table/card padding, and refined desktop topbar spacing.
+
 ## [0.4.0] - 2026-12-29
 
 Milestone 4: Budget Insights, Trends & Search.

@@ -1,6 +1,6 @@
 # Peculium Specification
 
-Status: **pre-alpha (`0.4.0`)**. Milestone 4 (`0.4.0`) is complete with budget insights, spending/balance trends, server-rendered inline SVG charts, composable transaction search/filtering, and archive views on top of the `ledger/` domain core, `web/` UI, snapshots/reconciliation, templates, UTC recurring rules, display-timezone UI, and Horreum-style Docker Compose deployment. **Milestone 5 (`0.5.0`)** is next. See [ROADMAP.md](ROADMAP.md) for sequencing, versioning, and the end-of-milestone checklist.
+Status: **pre-alpha (`0.5.0`)**. Milestone 5 (`0.5.0`) is complete with installable PWA support (manifest, local icons, versioned static-only service worker, offline notice), mobile/desktop polish, active navigation, and the `/quick/` routine booking flow on top of the `ledger/` domain core, `web/` UI, snapshots/reconciliation, templates, UTC recurring rules, display-timezone UI, insights/trends/search, archive view, and Horreum-style Docker Compose deployment. **Milestone 6 (`0.6.0`)** is next. See [ROADMAP.md](ROADMAP.md) for sequencing, versioning, and the end-of-milestone checklist.
 
 ## 1. Household, Accounts & Buckets
 
@@ -98,7 +98,7 @@ Status: **pre-alpha (`0.4.0`)**. Milestone 4 (`0.4.0`) is complete with budget i
   - Explicit `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`, secure session/CSRF cookies, and optional HTTPS redirect/HSTS.
   - Configurable trusted reverse proxy allowlist and proxy-header settings; never blindly trust arbitrary `X-Forwarded-*` headers.
   - No secrets, real databases, backups, or financial payloads in git, images, or logs.
-- **UI & PWA:** Desktop-first, usable down to `360 px` phone width. Installable PWA (manifest, local icons, versioned service worker) in Milestone 5 (`0.5.0`).
+- **UI & PWA (`0.5.0`):** Desktop-first, usable down to `360 px` phone width, with a sticky topbar, active-route highlighting, mobile bottom navigation bar (`< 768px`), and fast `/quick/` routine booking flow (Expense/Income, Transfer with bucket swap, and Templates launch). Installable PWA served from root scope: `/manifest.webmanifest` (`id`/`start_url`/`scope: "/"`, `display: "standalone"`, local `192`/`512`/maskable PNGs + `apple-touch-icon.png` + `icon.svg`, shortcuts), versioned `/sw.js` (`Service-Worker-Allowed: /`, `Cache-Control: no-cache`, static `/static/` assets only — authenticated financial HTML is never cached and non-`GET` mutations are never queued offline), static `pwa/offline.html` fallback, and `web/static/js/pwa.js` install/offline UI hooks.
 
 ## 10. Known SQLite & ORM Boundaries
 

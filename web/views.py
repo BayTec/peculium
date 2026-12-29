@@ -1,6 +1,9 @@
+import hashlib
+import json
 from datetime import date as date_type
 from decimal import Decimal
 from functools import wraps
+from importlib import metadata as importlib_metadata
 from urllib.parse import urlencode
 
 from django.contrib import messages
@@ -10,8 +13,9 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Q
-from django.http import Http404
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.templatetags.static import static
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -792,6 +796,7 @@ def transaction_create_view(request):
             "form": form,
             "title": "New transaction",
             "submit_label": "Record transaction",
+            "recent_labels": selectors.recent_external_labels(),
             "next": request.POST.get("next") or request.GET.get("next") or "",
         },
     )
@@ -845,6 +850,7 @@ def transaction_edit_view(request, pk):
         {
             "form": form,
             "entry": entry,
+            "recent_labels": selectors.recent_external_labels(),
             "title": f"Edit transaction: {entry.label}",
             "submit_label": "Save changes",
         },
@@ -1135,6 +1141,17 @@ def template_run_view(request, pk):
     )
     include_pks = _template_or_rule_bucket_pks(tpl)
     is_external = tpl.kind == TransactionTemplate.KIND_EXTERNAL
+    next_url = request.POST.get("next") or request.GET.get("next") or ""
+    safe_next = (
+        next_url
+        if next_url
+        and url_has_allowed_host_and_scheme(
+            url=next_url,
+            allowed_hosts={request.get_host()},
+            require_https=request.is_secure(),
+        )
+        else ""
+    )
 
     if request.method == "POST":
         if is_external:
@@ -1157,7 +1174,12 @@ def template_run_view(request, pk):
                         request,
                         f"Booked transaction '{entry.label}' from template '{tpl.name}'.",
                     )
-                    return redirect("account_detail", pk=entry.bucket.bank_account_id)
+                    return _safe_redirect(
+                        request,
+                        next_url,
+                        "account_detail",
+                        pk=entry.bucket.bank_account_id,
+                    )
         else:
             form = TransferForm(request.POST, include_bucket_pks=include_pks)
             if form.is_valid():
@@ -1178,7 +1200,12 @@ def template_run_view(request, pk):
                         request,
                         f"Booked transfer from template '{tpl.name}'.",
                     )
-                    return redirect("account_detail", pk=src.bucket.bank_account_id)
+                    return _safe_redirect(
+                        request,
+                        next_url,
+                        "account_detail",
+                        pk=src.bucket.bank_account_id,
+                    )
     else:
         today_iso = timezone.now().date().isoformat()
         if is_external:
@@ -1212,6 +1239,7 @@ def template_run_view(request, pk):
             "template": tpl,
             "form": form,
             "is_external": is_external,
+            "next": safe_next,
         },
     )
 
@@ -1746,3 +1774,273 @@ def transaction_search_view(request):
 def archive_view(request):
     archive = selectors.archive_read_model(currency="EUR")
     return render(request, "web/archive.html", {"archive": archive})
+
+
+# --- PWA Manifest, Service Worker & Quick Entry ---
+
+_PWA_SW_REVISION = "m5-r1"
+
+
+def _pwa_version():
+    try:
+        return importlib_metadata.version("peculium")
+    except importlib_metadata.PackageNotFoundError:
+        return "0.5.0"
+
+
+def _pwa_static_urls():
+    return {
+        "css": static("css/peculium.css"),
+        "htmx": static("vendor/htmx.min.js"),
+        "alpine": static("vendor/alpine.min.js"),
+        "pwa_js": static("js/pwa.js"),
+        "icon_svg": static("icons/icon.svg"),
+        "icon_192": static("icons/icon-192.png"),
+        "icon_512": static("icons/icon-512.png"),
+        "icon_maskable_512": static("icons/icon-maskable-512.png"),
+        "apple_touch_icon": static("icons/apple-touch-icon.png"),
+        "offline": static("pwa/offline.html"),
+    }
+
+
+@require_http_methods(["GET"])
+def pwa_manifest_view(request):
+    assets = _pwa_static_urls()
+    manifest = {
+        "id": "/",
+        "name": "Peculium",
+        "short_name": "Peculium",
+        "description": "Household bank, money, and budget manager with accounts and virtual buckets.",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#f8fafc",
+        "theme_color": "#047857",
+        "icons": [
+            {
+                "src": assets["icon_192"],
+                "sizes": "192x192",
+                "type": "image/png",
+                "purpose": "any",
+            },
+            {
+                "src": assets["icon_512"],
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "any",
+            },
+            {
+                "src": assets["icon_maskable_512"],
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "maskable",
+            },
+        ],
+        "shortcuts": [
+            {
+                "name": "Quick entry",
+                "short_name": "Quick",
+                "description": "Record a routine expense or income quickly.",
+                "url": reverse("quick_entry"),
+                "icons": [
+                    {
+                        "src": assets["icon_192"],
+                        "sizes": "192x192",
+                        "type": "image/png",
+                    }
+                ],
+            },
+            {
+                "name": "New transfer",
+                "short_name": "Transfer",
+                "description": "Move money between two budget buckets.",
+                "url": f"{reverse('quick_entry')}?tab=transfer",
+                "icons": [
+                    {
+                        "src": assets["icon_192"],
+                        "sizes": "192x192",
+                        "type": "image/png",
+                    }
+                ],
+            },
+            {
+                "name": "Templates",
+                "short_name": "Templates",
+                "description": "Launch a saved on-demand template.",
+                "url": f"{reverse('quick_entry')}?tab=templates",
+                "icons": [
+                    {
+                        "src": assets["icon_192"],
+                        "sizes": "192x192",
+                        "type": "image/png",
+                    }
+                ],
+            },
+        ],
+    }
+    response = HttpResponse(
+        json.dumps(manifest, indent=2),
+        content_type="application/manifest+json; charset=utf-8",
+    )
+    response["Cache-Control"] = "no-cache"
+    return response
+
+
+@require_http_methods(["GET"])
+def service_worker_view(request):
+    assets = _pwa_static_urls()
+    precache_urls = list(assets.values())
+    digest = hashlib.sha256(
+        json.dumps(
+            {"rev": _PWA_SW_REVISION, "urls": precache_urls},
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()[:12]
+    cache_name = f"peculium-static-v{_pwa_version()}-{digest}"
+    response = render(
+        request,
+        "web/pwa/sw.js",
+        {
+            "cache_name_json": json.dumps(cache_name),
+            "precache_urls_json": json.dumps(precache_urls),
+            "offline_url_json": json.dumps(assets["offline"]),
+        },
+        content_type="application/javascript; charset=utf-8",
+    )
+    response["Service-Worker-Allowed"] = "/"
+    response["Cache-Control"] = "no-cache"
+    return response
+
+
+@household_login_required
+@require_http_methods(["GET", "POST"])
+def quick_entry_view(request):
+    valid_tabs = {"expense", "transfer", "templates"}
+    raw_tab = (request.GET.get("tab") or "expense").strip().lower()
+    active_tab = raw_tab if raw_tab in valid_tabs else "expense"
+    next_url = request.POST.get("next") or request.GET.get("next") or ""
+
+    today_iso = timezone.now().date().isoformat()
+    tx_initial = {"direction": "expense", "date": today_iso}
+    raw_dir = (request.GET.get("direction") or "").strip().lower()
+    if raw_dir in ("expense", "income"):
+        tx_initial["direction"] = raw_dir
+    raw_bucket = request.GET.get("bucket") or ""
+    if raw_bucket.isdigit():
+        tx_initial["bucket"] = int(raw_bucket)
+
+    tr_initial = {"date": today_iso}
+    raw_source = request.GET.get("source") or ""
+    if raw_source.isdigit():
+        tr_initial["source"] = int(raw_source)
+    raw_dest = request.GET.get("destination") or ""
+    if raw_dest.isdigit():
+        tr_initial["destination"] = int(raw_dest)
+
+    tx_form = ExternalTransactionForm(prefix="tx", initial=tx_initial)
+    tr_form = TransferForm(prefix="tr", initial=tr_initial)
+    tx_details_open = False
+    tr_details_open = False
+
+    if request.method == "POST":
+        quick_kind = (request.POST.get("quick_kind") or "external").strip().lower()
+        after = (request.POST.get("after") or "done").strip().lower()
+
+        if quick_kind == "transfer":
+            active_tab = "transfer"
+            tr_form = TransferForm(request.POST, prefix="tr")
+            if tr_form.is_valid():
+                try:
+                    src, _ = services.transfer_between_buckets(
+                        source=tr_form.cleaned_data["source"],
+                        destination=tr_form.cleaned_data["destination"],
+                        amount=tr_form.cleaned_data["amount"],
+                        date=tr_form.cleaned_data["date"],
+                        note=tr_form.cleaned_data["note"],
+                        actor=request.user,
+                    )
+                except ValidationError as exc:
+                    _attach_validation_errors(tr_form, exc)
+                else:
+                    messages.success(request, "Transfer recorded.")
+                    if after == "another":
+                        params = urlencode(
+                            {
+                                "tab": "transfer",
+                                "source": tr_form.cleaned_data["source"].pk,
+                                "destination": tr_form.cleaned_data["destination"].pk,
+                            }
+                        )
+                        return redirect(f"{reverse('quick_entry')}?{params}")
+                    return _safe_redirect(
+                        request,
+                        next_url,
+                        "account_detail",
+                        pk=src.bucket.bank_account_id,
+                    )
+            tr_details_open = bool(tr_form["date"].errors or tr_form["note"].errors)
+        else:
+            active_tab = "expense"
+            tx_form = ExternalTransactionForm(request.POST, prefix="tx")
+            if tx_form.is_valid():
+                try:
+                    entry = services.record_external_entry(
+                        bucket=tx_form.cleaned_data["bucket"],
+                        amount=tx_form.signed_amount(),
+                        label=tx_form.cleaned_data["label"],
+                        date=tx_form.cleaned_data["date"],
+                        note=tx_form.cleaned_data["note"],
+                        actor=request.user,
+                    )
+                except ValidationError as exc:
+                    _attach_validation_errors(tx_form, exc)
+                else:
+                    messages.success(request, f"Transaction '{entry.label}' recorded.")
+                    if after == "another":
+                        params = urlencode(
+                            {
+                                "tab": "expense",
+                                "bucket": entry.bucket_id,
+                                "direction": tx_form.cleaned_data["direction"],
+                            }
+                        )
+                        return redirect(f"{reverse('quick_entry')}?{params}")
+                    return _safe_redirect(
+                        request,
+                        next_url,
+                        "account_detail",
+                        pk=entry.bucket.bank_account_id,
+                    )
+            tx_details_open = bool(tx_form["date"].errors or tx_form["note"].errors)
+
+    active_buckets_qs = tx_form.fields["bucket"].queryset
+    has_active_buckets = active_buckets_qs.exists()
+    active_bucket_count = active_buckets_qs.count()
+
+    # Keep a quick default bucket selected on GET if none was specified.
+    if request.method == "GET" and has_active_buckets and "bucket" not in tx_initial:
+        first_bucket = active_buckets_qs.first()
+        if first_bucket is not None:
+            tx_form.initial["bucket"] = first_bucket.pk
+
+    templates = selectors.list_templates()
+    recent_labels = selectors.recent_external_labels()
+    template_next = f"{reverse('quick_entry')}?tab=templates"
+
+    return render(
+        request,
+        "web/quick_entry.html",
+        {
+            "active_tab": active_tab,
+            "tx_form": tx_form,
+            "tr_form": tr_form,
+            "tx_details_open": tx_details_open,
+            "tr_details_open": tr_details_open,
+            "has_active_buckets": has_active_buckets,
+            "active_bucket_count": active_bucket_count,
+            "templates": templates,
+            "template_next": template_next,
+            "recent_labels": recent_labels,
+            "next": next_url,
+        },
+    )

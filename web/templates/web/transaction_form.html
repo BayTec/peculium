@@ -58,6 +58,14 @@
       </p>
       {% endif %}
 
+      {% if recent_labels %}
+      <datalist id="recent-labels">
+        {% for item in recent_labels %}
+        <option value="{{ item }}"></option>
+        {% endfor %}
+      </datalist>
+      {% endif %}
+
       <div class="form-actions">
         <button type="submit" class="btn btn-primary">{{ submit_label }}</button>
         <a href="{% if entry %}{% url 'account_detail' entry.bucket.bank_account_id %}{% else %}{% url 'dashboard' %}{% endif %}" class="btn btn-secondary">Cancel</a>

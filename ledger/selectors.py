@@ -925,3 +925,33 @@ def archive_read_model(*, currency="EUR"):
         "archived_buckets": archived_buckets,
         "total_archived_count": len(archived_accounts) + len(archived_buckets),
     }
+
+
+def recent_external_labels(*, limit=12, currency="EUR"):
+    """Return distinct recent external transaction labels, newest first."""
+    currency = validate_currency(currency)
+    if limit <= 0:
+        return []
+    labels = []
+    seen = set()
+    queryset = (
+        LedgerEntry.objects.filter(
+            transfer_group__isnull=True,
+            bucket__bank_account__currency=currency,
+        )
+        .exclude(label="")
+        .order_by("-date", "-created_at", "-pk")
+        .values_list("label", flat=True)[: max(limit * 10, 100)]
+    )
+    for raw in queryset:
+        cleaned = raw.strip()
+        if not cleaned:
+            continue
+        key = cleaned.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        labels.append(cleaned)
+        if len(labels) >= limit:
+            break
+    return labels

@@ -297,7 +297,11 @@ class ExternalTransactionForm(forms.Form):
     )
     bucket = BucketChoiceField(queryset=Bucket.objects.none(), label="Bucket")
     amount = EuroAmountField(label="Amount (EUR)")
-    label = forms.CharField(max_length=255, label="Label")
+    label = forms.CharField(
+        max_length=255,
+        label="Label",
+        widget=forms.TextInput(attrs={"list": "recent-labels", "autocomplete": "off"}),
+    )
     date = forms.DateField(
         initial=lambda: timezone.now().date(),
         label="Date (UTC)",

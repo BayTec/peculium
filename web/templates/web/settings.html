@@ -44,5 +44,21 @@
       </div>
     </form>
   </div>
+
+  <section class="card card-padded stack-sm" aria-label="App installation">
+    <div class="section-header">
+      <h2 class="card-title">App &amp; installation (PWA)</h2>
+      <span class="badge badge-neutral" data-pwa-status>Browser tab</span>
+    </div>
+    <p class="text-sm text-secondary">
+      Install Peculium on your phone or desktop for a standalone window and quick-entry shortcuts. On iOS Safari, open <strong>Share → Add to Home Screen</strong>.
+    </p>
+    <p class="text-xs text-muted">
+      For privacy and consistency, only static assets (CSS, JavaScript, and icons) are cached offline. Authenticated financial pages and form submissions always require a live connection.
+    </p>
+    <div>
+      <button type="button" class="btn btn-primary" data-pwa-install hidden>Install Peculium</button>
+    </div>
+  </section>
 </div>
 {% endblock %}

@@ -2,15 +2,26 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#047857" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Peculium">
   <title>{% block title %}Peculium{% endblock %}</title>
+  <link rel="manifest" href="{% url 'pwa_manifest' %}">
+  <link rel="icon" type="image/svg+xml" href="{% static 'icons/icon.svg' %}">
+  <link rel="icon" type="image/png" sizes="192x192" href="{% static 'icons/icon-192.png' %}">
+  <link rel="apple-touch-icon" sizes="180x180" href="{% static 'icons/apple-touch-icon.png' %}">
   <link rel="stylesheet" href="{% static 'css/peculium.css' %}">
   <script src="{% static 'vendor/htmx.min.js' %}" defer></script>
   <script src="{% static 'vendor/alpine.min.js' %}" defer></script>
+  <script src="{% static 'js/pwa.js' %}" defer></script>
 </head>
-<body>
+<body{% if user.is_authenticated %} class="has-bottom-nav"{% endif %}>
   {% if user.is_authenticated %}
-  <header class="topbar" x-data="{ open: false }">
+  <header class="topbar" x-data="{ open: false }" @toggle-menu.window="open = !open" @keydown.escape.window="open = false">
     <div class="container topbar-inner">
       <div class="topbar-left">
         <a href="{% url 'dashboard' %}" class="brand">
@@ -18,34 +29,33 @@
           <span>Peculium</span>
         </a>
         <nav class="nav-links" aria-label="Main navigation">
-          <a href="{% url 'dashboard' %}" class="nav-link">Dashboard</a>
-          <a href="{% url 'insights' %}" class="nav-link">Insights</a>
-          <a href="{% url 'transaction_search' %}" class="nav-link">History</a>
-          <a href="{% url 'transaction_create' %}" class="nav-link">New transaction</a>
-          <a href="{% url 'transfer_create' %}" class="nav-link">New transfer</a>
-          <a href="{% url 'template_list' %}" class="nav-link">Templates</a>
-          <a href="{% url 'recurring_list' %}" class="nav-link">
+          <a href="{% url 'dashboard' %}" class="nav-link{% if active_nav == 'dashboard' %} is-active{% endif %}"{% if active_nav == 'dashboard' %} aria-current="page"{% endif %}>Dashboard</a>
+          <a href="{% url 'insights' %}" class="nav-link{% if active_nav == 'insights' %} is-active{% endif %}"{% if active_nav == 'insights' %} aria-current="page"{% endif %}>Insights</a>
+          <a href="{% url 'transaction_search' %}" class="nav-link{% if active_nav == 'history' %} is-active{% endif %}"{% if active_nav == 'history' %} aria-current="page"{% endif %}>History</a>
+          <a href="{% url 'template_list' %}" class="nav-link{% if active_nav == 'templates' %} is-active{% endif %}"{% if active_nav == 'templates' %} aria-current="page"{% endif %}>Templates</a>
+          <a href="{% url 'recurring_list' %}" class="nav-link{% if active_nav == 'recurring' %} is-active{% endif %}"{% if active_nav == 'recurring' %} aria-current="page"{% endif %}>
             Recurring{% if due_manual_count %} <span class="badge badge-warning badge-sm">{{ due_manual_count }}</span>{% endif %}
           </a>
-          <a href="{% url 'archive' %}" class="nav-link">Archive</a>
-          <a href="{% url 'settings' %}" class="nav-link">Settings</a>
+          <a href="{% url 'archive' %}" class="nav-link{% if active_nav == 'archive' %} is-active{% endif %}"{% if active_nav == 'archive' %} aria-current="page"{% endif %}>Archive</a>
+          <a href="{% url 'settings' %}" class="nav-link{% if active_nav == 'settings' %} is-active{% endif %}"{% if active_nav == 'settings' %} aria-current="page"{% endif %}>Settings</a>
           {% if user.is_staff or user.is_superuser %}
-          <a href="{% url 'household_users' %}" class="nav-link">Household</a>
+          <a href="{% url 'household_users' %}" class="nav-link{% if active_nav == 'household' %} is-active{% endif %}"{% if active_nav == 'household' %} aria-current="page"{% endif %}>Household</a>
           {% endif %}
         </nav>
       </div>
 
       <div class="topbar-actions">
+        <a href="{% url 'quick_entry' %}" class="btn btn-primary btn-sm">+ Quick</a>
         <span class="topbar-user truncate">{{ user.username }}</span>
         <form method="post" action="{% url 'logout' %}" class="inline-form">
           {% csrf_token %}
-          <button type="submit" class="btn btn-secondary">
+          <button type="submit" class="btn btn-secondary btn-sm">
             Sign out
           </button>
         </form>
       </div>
 
-      <button type="button" @click="open = !open" aria-label="Toggle menu" class="menu-toggle">
+      <button type="button" @click="open = !open" :aria-expanded="open.toString()" aria-label="Toggle menu" class="menu-toggle">
         <svg class="icon-sm" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <path x-show="!open" stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
           <path x-show="open" x-cloak stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -54,25 +64,27 @@
     </div>
 
     <nav x-show="open" x-cloak x-transition class="mobile-nav" aria-label="Mobile navigation">
-      <a href="{% url 'dashboard' %}" class="mobile-nav-link">Dashboard</a>
-      <a href="{% url 'insights' %}" class="mobile-nav-link">Insights</a>
-      <a href="{% url 'transaction_search' %}" class="mobile-nav-link">History</a>
+      <a href="{% url 'quick_entry' %}" class="mobile-nav-link{% if active_nav == 'quick' %} is-active{% endif %}"{% if active_nav == 'quick' %} aria-current="page"{% endif %}>+ Quick entry</a>
+      <a href="{% url 'dashboard' %}" class="mobile-nav-link{% if active_nav == 'dashboard' %} is-active{% endif %}"{% if active_nav == 'dashboard' %} aria-current="page"{% endif %}>Dashboard</a>
+      <a href="{% url 'insights' %}" class="mobile-nav-link{% if active_nav == 'insights' %} is-active{% endif %}"{% if active_nav == 'insights' %} aria-current="page"{% endif %}>Insights</a>
+      <a href="{% url 'transaction_search' %}" class="mobile-nav-link{% if active_nav == 'history' %} is-active{% endif %}"{% if active_nav == 'history' %} aria-current="page"{% endif %}>History</a>
       <a href="{% url 'transaction_create' %}" class="mobile-nav-link">New transaction</a>
       <a href="{% url 'transfer_create' %}" class="mobile-nav-link">New transfer</a>
-      <a href="{% url 'template_list' %}" class="mobile-nav-link">Templates</a>
-      <a href="{% url 'recurring_list' %}" class="mobile-nav-link">
+      <a href="{% url 'template_list' %}" class="mobile-nav-link{% if active_nav == 'templates' %} is-active{% endif %}"{% if active_nav == 'templates' %} aria-current="page"{% endif %}>Templates</a>
+      <a href="{% url 'recurring_list' %}" class="mobile-nav-link{% if active_nav == 'recurring' %} is-active{% endif %}"{% if active_nav == 'recurring' %} aria-current="page"{% endif %}>
         Recurring{% if due_manual_count %} <span class="badge badge-warning badge-sm">{{ due_manual_count }}</span>{% endif %}
       </a>
-      <a href="{% url 'archive' %}" class="mobile-nav-link">Archive</a>
-      <a href="{% url 'settings' %}" class="mobile-nav-link">Settings</a>
+      <a href="{% url 'archive' %}" class="mobile-nav-link{% if active_nav == 'archive' %} is-active{% endif %}"{% if active_nav == 'archive' %} aria-current="page"{% endif %}>Archive</a>
+      <a href="{% url 'settings' %}" class="mobile-nav-link{% if active_nav == 'settings' %} is-active{% endif %}"{% if active_nav == 'settings' %} aria-current="page"{% endif %}>Settings</a>
       {% if user.is_staff or user.is_superuser %}
-      <a href="{% url 'household_users' %}" class="mobile-nav-link">Household users</a>
+      <a href="{% url 'household_users' %}" class="mobile-nav-link{% if active_nav == 'household' %} is-active{% endif %}"{% if active_nav == 'household' %} aria-current="page"{% endif %}>Household users</a>
       {% endif %}
+      <button type="button" data-pwa-install hidden class="btn btn-primary btn-block mobile-install-btn">Install app</button>
       <div class="mobile-nav-footer">
         <span class="text-muted truncate">{{ user.username }}</span>
         <form method="post" action="{% url 'logout' %}" class="inline-form">
           {% csrf_token %}
-          <button type="submit" class="btn btn-secondary">
+          <button type="submit" class="btn btn-secondary btn-sm">
             Sign out
           </button>
         </form>
@@ -80,6 +92,12 @@
     </nav>
   </header>
   {% endif %}
+
+  <div class="offline-banner" data-offline-banner hidden role="status" aria-live="polite">
+    <div class="container">
+      Offline mode — financial pages are not cached and changes require a connection.
+    </div>
+  </div>
 
   <main class="container page-main">
     {% if messages %}
@@ -94,5 +112,41 @@
 
     {% block content %}{% endblock %}
   </main>
+
+  {% if user.is_authenticated %}
+  <nav class="bottom-nav" aria-label="Quick navigation">
+    <a href="{% url 'dashboard' %}" class="bottom-nav-item{% if active_nav == 'dashboard' %} is-active{% endif %}"{% if active_nav == 'dashboard' %} aria-current="page"{% endif %}>
+      <svg class="bottom-nav-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6h-5v6H4a1 1 0 0 1-1-1v-9.5z" />
+      </svg>
+      <span>Home</span>
+    </a>
+    <a href="{% url 'transaction_search' %}" class="bottom-nav-item{% if active_nav == 'history' %} is-active{% endif %}"{% if active_nav == 'history' %} aria-current="page"{% endif %}>
+      <svg class="bottom-nav-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+      </svg>
+      <span>History</span>
+    </a>
+    <a href="{% url 'quick_entry' %}" class="bottom-nav-item bottom-nav-quick{% if active_nav == 'quick' %} is-active{% endif %}"{% if active_nav == 'quick' %} aria-current="page"{% endif %}>
+      <span class="bottom-nav-plus" aria-hidden="true">+</span>
+      <span>Quick</span>
+    </a>
+    <a href="{% url 'insights' %}" class="bottom-nav-item{% if active_nav == 'insights' %} is-active{% endif %}"{% if active_nav == 'insights' %} aria-current="page"{% endif %}>
+      <svg class="bottom-nav-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M4 19h16M7 16V9m5 7V5m5 11v-4" />
+      </svg>
+      <span>Insights</span>
+    </a>
+    <button type="button" class="bottom-nav-item bottom-nav-btn" x-data @click="$dispatch('toggle-menu')" aria-label="More navigation">
+      <span class="bottom-nav-icon-wrap">
+        <svg class="bottom-nav-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 7h16M4 12h16M4 17h16" />
+        </svg>
+        {% if due_manual_count %}<span class="bottom-nav-dot" aria-hidden="true"></span>{% endif %}
+      </span>
+      <span>More</span>
+    </button>
+  </nav>
+  {% endif %}
 </body>
 </html>

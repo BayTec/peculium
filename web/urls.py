@@ -4,10 +4,15 @@ from web import views
 
 urlpatterns = [
     path("", views.dashboard_view, name="dashboard"),
+    # PWA manifest & service worker (public, root scope)
+    path("manifest.webmanifest", views.pwa_manifest_view, name="pwa_manifest"),
+    path("sw.js", views.service_worker_view, name="service_worker"),
     # Setup & Auth
     path("setup/", views.setup_view, name="setup"),
     path("login/", views.login_view, name="login"),
     path("logout/", views.logout_view, name="logout"),
+    # Quick entry (mobile-first routine booking flow)
+    path("quick/", views.quick_entry_view, name="quick_entry"),
     # Household user management
     path("household/users/", views.household_users_view, name="household_users"),
     path("household/users/new/", views.household_user_create_view, name="household_user_create"),

@@ -1,0 +1,319 @@
+{% extends "web/base.html" %}
+{% load money %}
+{% block title %}Quick entry · Peculium{% endblock %}
+{% block content %}
+<div
+  class="narrow-page stack"
+  x-data="{
+    tab: '{{ active_tab|escapejs }}',
+    direction: '{{ tx_form.direction.value|default:"expense"|escapejs }}',
+    swapBuckets() {
+      const src = document.getElementById('{{ tr_form.source.id_for_label }}');
+      const dst = document.getElementById('{{ tr_form.destination.id_for_label }}');
+      if (src && dst) {
+        const tmp = src.value;
+        src.value = dst.value;
+        dst.value = tmp;
+      }
+    }
+  }"
+>
+  <div class="page-header-end">
+    <div class="page-header-main">
+      <p class="eyebrow">Routine booking</p>
+      <h1 class="page-title">Quick entry</h1>
+    </div>
+    <div class="action-row">
+      <a href="{% url 'dashboard' %}" class="btn btn-secondary btn-sm">Dashboard</a>
+    </div>
+  </div>
+
+  <div class="quick-tabs" role="tablist" aria-label="Entry type">
+    <button
+      type="button"
+      role="tab"
+      :aria-selected="tab === 'expense'"
+      @click="tab = 'expense'"
+      :class="{ 'is-active': tab === 'expense' }"
+      class="quick-tab"
+    >
+      Expense / Income
+    </button>
+    <button
+      type="button"
+      role="tab"
+      :aria-selected="tab === 'transfer'"
+      @click="tab = 'transfer'"
+      :class="{ 'is-active': tab === 'transfer' }"
+      class="quick-tab"
+    >
+      Transfer
+    </button>
+    <button
+      type="button"
+      role="tab"
+      :aria-selected="tab === 'templates'"
+      @click="tab = 'templates'"
+      :class="{ 'is-active': tab === 'templates' }"
+      class="quick-tab"
+    >
+      Templates{% if templates %} ({{ templates|length }}){% endif %}
+    </button>
+  </div>
+
+  {% if recent_labels %}
+  <datalist id="recent-labels">
+    {% for item in recent_labels %}
+    <option value="{{ item }}"></option>
+    {% endfor %}
+  </datalist>
+  {% endif %}
+
+  <!-- External Transaction Panel -->
+  <section x-show="tab === 'expense'" {% if active_tab != 'expense' %}x-cloak{% endif %} class="card card-padded">
+    {% if has_active_buckets %}
+    <form method="post" action="{% url 'quick_entry' %}" class="form-stack">
+      {% csrf_token %}
+      <input type="hidden" name="quick_kind" value="external">
+      <input type="hidden" name="tx-direction" :value="direction" value="{{ tx_form.direction.value|default:'expense' }}">
+      {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+
+      {% if tx_form.non_field_errors %}
+      <div class="alert alert-danger alert-compact">{{ tx_form.non_field_errors|join:" " }}</div>
+      {% endif %}
+
+      <div class="form-field">
+        <label for="{{ tx_form.amount.id_for_label }}" class="form-label">Amount (EUR)</label>
+        <input
+          type="text"
+          name="{{ tx_form.amount.html_name }}"
+          id="{{ tx_form.amount.id_for_label }}"
+          value="{{ tx_form.amount.value|default:'' }}"
+          inputmode="decimal"
+          enterkeyhint="done"
+          autocomplete="off"
+          placeholder="0,00"
+          class="quick-amount-input tabular-nums"
+          required
+          {% if active_tab == 'expense' %}autofocus{% endif %}
+        >
+        {% if tx_form.amount.errors %}
+        <p class="form-error">{{ tx_form.amount.errors|join:" " }}</p>
+        {% endif %}
+      </div>
+
+      <div class="segment-group" role="group" aria-label="Transaction direction">
+        <button
+          type="button"
+          @click="direction = 'expense'"
+          :class="{ 'is-expense': direction === 'expense' }"
+          class="segment-btn"
+        >
+          Expense (−)
+        </button>
+        <button
+          type="button"
+          @click="direction = 'income'"
+          :class="{ 'is-income': direction === 'income' }"
+          class="segment-btn"
+        >
+          Income (+)
+        </button>
+      </div>
+      {% if tx_form.direction.errors %}
+      <p class="form-error">{{ tx_form.direction.errors|join:" " }}</p>
+      {% endif %}
+
+      <div class="form-field">
+        <label for="{{ tx_form.label.id_for_label }}" class="form-label">{{ tx_form.label.label }}</label>
+        {{ tx_form.label }}
+        {% if tx_form.label.errors %}
+        <p class="form-error">{{ tx_form.label.errors|join:" " }}</p>
+        {% endif %}
+      </div>
+
+      <div class="form-field">
+        <label for="{{ tx_form.bucket.id_for_label }}" class="form-label">{{ tx_form.bucket.label }}</label>
+        {{ tx_form.bucket }}
+        {% if tx_form.bucket.errors %}
+        <p class="form-error">{{ tx_form.bucket.errors|join:" " }}</p>
+        {% endif %}
+      </div>
+
+      <details class="quick-details" {% if tx_details_open %}open{% endif %}>
+        <summary class="quick-details-summary">Date &amp; note (defaults to today UTC)</summary>
+        <div class="quick-details-body form-stack">
+          <div class="form-field">
+            <label for="{{ tx_form.date.id_for_label }}" class="form-label">{{ tx_form.date.label }}</label>
+            {{ tx_form.date }}
+            {% if tx_form.date.errors %}
+            <p class="form-error">{{ tx_form.date.errors|join:" " }}</p>
+            {% endif %}
+          </div>
+          <div class="form-field">
+            <label for="{{ tx_form.note.id_for_label }}" class="form-label">{{ tx_form.note.label }}</label>
+            {{ tx_form.note }}
+            {% if tx_form.note.errors %}
+            <p class="form-error">{{ tx_form.note.errors|join:" " }}</p>
+            {% endif %}
+          </div>
+        </div>
+      </details>
+
+      <div class="quick-actions">
+        <button type="submit" name="after" value="done" class="btn btn-primary btn-block">Book transaction</button>
+        <button type="submit" name="after" value="another" class="btn btn-secondary btn-block">Save &amp; add another</button>
+      </div>
+    </form>
+    {% else %}
+    <div class="empty-state">
+      <p class="empty-state-title">No active buckets yet.</p>
+      <p class="empty-state-text">Create a bank account and at least one bucket before recording transactions.</p>
+      <a href="{% url 'account_create' %}" class="btn btn-primary empty-state-action">Create account</a>
+    </div>
+    {% endif %}
+  </section>
+
+  <!-- Internal Transfer Panel -->
+  <section x-show="tab === 'transfer'" {% if active_tab != 'transfer' %}x-cloak{% endif %} class="card card-padded">
+    {% if active_bucket_count >= 2 %}
+    <form method="post" action="{% url 'quick_entry' %}" class="form-stack">
+      {% csrf_token %}
+      <input type="hidden" name="quick_kind" value="transfer">
+      {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+
+      {% if tr_form.non_field_errors %}
+      <div class="alert alert-danger alert-compact">{{ tr_form.non_field_errors|join:" " }}</div>
+      {% endif %}
+
+      <div class="form-field">
+        <label for="{{ tr_form.amount.id_for_label }}" class="form-label">Amount (EUR)</label>
+        <input
+          type="text"
+          name="{{ tr_form.amount.html_name }}"
+          id="{{ tr_form.amount.id_for_label }}"
+          value="{{ tr_form.amount.value|default:'' }}"
+          inputmode="decimal"
+          enterkeyhint="done"
+          autocomplete="off"
+          placeholder="0,00"
+          class="quick-amount-input tabular-nums"
+          required
+          {% if active_tab == 'transfer' %}autofocus{% endif %}
+        >
+        {% if tr_form.amount.errors %}
+        <p class="form-error">{{ tr_form.amount.errors|join:" " }}</p>
+        {% endif %}
+      </div>
+
+      <div class="form-field">
+        <label for="{{ tr_form.source.id_for_label }}" class="form-label">{{ tr_form.source.label }}</label>
+        {{ tr_form.source }}
+        {% if tr_form.source.errors %}
+        <p class="form-error">{{ tr_form.source.errors|join:" " }}</p>
+        {% endif %}
+      </div>
+
+      <div class="quick-swap-row">
+        <button type="button" @click="swapBuckets()" class="btn btn-secondary btn-sm">⇅ Swap buckets</button>
+      </div>
+
+      <div class="form-field">
+        <label for="{{ tr_form.destination.id_for_label }}" class="form-label">{{ tr_form.destination.label }}</label>
+        {{ tr_form.destination }}
+        {% if tr_form.destination.errors %}
+        <p class="form-error">{{ tr_form.destination.errors|join:" " }}</p>
+        {% endif %}
+      </div>
+
+      <details class="quick-details" {% if tr_details_open %}open{% endif %}>
+        <summary class="quick-details-summary">Date &amp; note (defaults to today UTC)</summary>
+        <div class="quick-details-body form-stack">
+          <div class="form-field">
+            <label for="{{ tr_form.date.id_for_label }}" class="form-label">{{ tr_form.date.label }}</label>
+            {{ tr_form.date }}
+            {% if tr_form.date.errors %}
+            <p class="form-error">{{ tr_form.date.errors|join:" " }}</p>
+            {% endif %}
+          </div>
+          <div class="form-field">
+            <label for="{{ tr_form.note.id_for_label }}" class="form-label">{{ tr_form.note.label }}</label>
+            {{ tr_form.note }}
+            {% if tr_form.note.errors %}
+            <p class="form-error">{{ tr_form.note.errors|join:" " }}</p>
+            {% endif %}
+          </div>
+        </div>
+      </details>
+
+      <div class="quick-actions">
+        <button type="submit" name="after" value="done" class="btn btn-primary btn-block">Book transfer</button>
+        <button type="submit" name="after" value="another" class="btn btn-secondary btn-block">Save &amp; add another</button>
+      </div>
+    </form>
+    {% else %}
+    <div class="empty-state">
+      <p class="empty-state-title">Need at least two active buckets.</p>
+      <p class="empty-state-text">Internal transfers move money atomically between two distinct buckets.</p>
+      <a href="{% url 'bucket_create' %}" class="btn btn-primary empty-state-action">Create bucket</a>
+    </div>
+    {% endif %}
+  </section>
+
+  <!-- Templates Quick-Launch Panel -->
+  <section x-show="tab === 'templates'" {% if active_tab != 'templates' %}x-cloak{% endif %} class="stack-sm">
+    {% if templates %}
+    <div class="quick-template-list">
+      {% for item in templates %}
+      {% with tpl=item.template %}
+      <article class="quick-template-card">
+        <div class="quick-template-info">
+          <div class="gap-inline">
+            <span class="entry-title">{{ tpl.name }}</span>
+            {% if tpl.kind == "transfer" %}
+            <span class="badge badge-neutral badge-sm">Transfer</span>
+            {% else %}
+            <span class="badge badge-neutral badge-sm">External</span>
+            {% endif %}
+          </div>
+          <p class="entry-note">
+            {% if tpl.kind == "external" %}
+              {{ tpl.label }} · {{ tpl.bucket.bank_account.name }} / {{ tpl.bucket.name }}
+            {% else %}
+              {{ tpl.source_bucket.name }} → {{ tpl.destination_bucket.name }}
+            {% endif %}
+          </p>
+          {% for w in item.archived_warnings %}
+          <p class="entry-warning">{{ w }}</p>
+          {% endfor %}
+        </div>
+        <div class="quick-template-action">
+          <span class="tabular-nums font-semibold text-sm {% if tpl.amount is None or tpl.kind == 'transfer' %}amount-neutral{% elif tpl.amount < 0 %}amount-negative{% else %}amount-positive{% endif %}">
+            {% if tpl.amount is None %}
+              Variable
+            {% elif tpl.kind == "transfer" %}
+              {{ tpl.amount|eur }}
+            {% else %}
+              {{ tpl.amount|signed_eur }}
+            {% endif %}
+          </span>
+          <a href="{% url 'template_run' tpl.pk %}?next={{ template_next|urlencode }}" class="btn btn-primary btn-sm">Run</a>
+        </div>
+      </article>
+      {% endwith %}
+      {% endfor %}
+    </div>
+    <div class="action-row">
+      <a href="{% url 'template_create' %}" class="btn btn-secondary btn-sm">+ New template</a>
+      <a href="{% url 'template_list' %}" class="text-sm link-muted">Manage templates</a>
+    </div>
+    {% else %}
+    <div class="empty-state">
+      <p class="empty-state-title">No templates saved yet.</p>
+      <p class="empty-state-text">Save routine groceries, bills, or bucket transfers as templates for 1-tap booking.</p>
+      <a href="{% url 'template_create' %}" class="btn btn-primary empty-state-action">Create first template</a>
+    </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

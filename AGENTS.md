@@ -1,6 +1,6 @@
 # AGENTS.md — Peculium contributor guide
 
-Peculium is pre-alpha at **Milestone 4 (`0.4.0`)**: the `ledger/` domain core (including insights, trends, and transfer-deduplicated search), `web/` UI, household auth, actual bank balance snapshots/reconciliation, on-demand templates, UTC recurring rules with background scheduler, display-timezone UI, server-rendered inline SVG charts, archive view, and Horreum-style Docker Compose deployment are implemented and verified against [docs/SPEC.md](docs/SPEC.md). **Milestone 5 (`0.5.0`)** builds forward with installable PWA & mobile polish. Read [docs/SPEC.md](docs/SPEC.md) and [docs/ROADMAP.md](docs/ROADMAP.md) before changing scope or architecture.
+Peculium is pre-alpha at **Milestone 5 (`0.5.0`)**: the `ledger/` domain core (including insights, trends, transfer-deduplicated search, and recent label suggestions), `web/` UI, household auth, actual bank balance snapshots/reconciliation, on-demand templates, UTC recurring rules with background scheduler, display-timezone UI, server-rendered inline SVG charts, archive view, installable PWA (manifest, local icons, versioned static-only service worker, offline notice), mobile/desktop polish with `/quick/` routine booking flow, and Horreum-style Docker Compose deployment are implemented and verified against [docs/SPEC.md](docs/SPEC.md). **Milestone 6 (`0.6.0`)** builds forward with backups, exports, CI & public repo prep. Read [docs/SPEC.md](docs/SPEC.md) and [docs/ROADMAP.md](docs/ROADMAP.md) before changing scope or architecture.
 
 ## Verification commands
 

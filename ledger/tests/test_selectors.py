@@ -228,3 +228,33 @@ class SelectorReadModelTests(TestCase):
         self.assertFalse(history[2]["is_latest"])
         self.assertIsNone(history[2]["previous_actual_balance"])
         self.assertIsNone(history[2]["delta_from_previous"])
+
+    def test_recent_external_labels_deduplicates_orders_and_excludes_transfers(self):
+        services.record_external_entry(
+            bucket=self.groceries,
+            amount=Decimal("-12.00"),
+            label="supermarket",
+            date=date(2026, 12, 10),
+            actor=self.user,
+        )
+        services.record_external_entry(
+            bucket=self.groceries,
+            amount=Decimal("-4.50"),
+            label="Coffee",
+            date=date(2026, 12, 11),
+            actor=self.user,
+        )
+        services.record_external_entry(
+            bucket=self.groceries,
+            amount=Decimal("-18.00"),
+            label="Pharmacy",
+            date=date(2026, 12, 9),
+            actor=self.user,
+        )
+        # Transfers carry blank labels and must never appear.
+        labels = selectors.recent_external_labels(limit=10)
+        self.assertEqual(labels, ["Coffee", "supermarket", "Pharmacy", "Legacy", "Salary"])
+        self.assertEqual(selectors.recent_external_labels(limit=2), ["Coffee", "supermarket"])
+        self.assertEqual(selectors.recent_external_labels(limit=0), [])
+        with self.assertRaises(ValidationError):
+            selectors.recent_external_labels(currency="USD")
