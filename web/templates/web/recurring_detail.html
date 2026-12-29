@@ -1,0 +1,187 @@
+{% extends "web/base.html" %}
+{% load money display_time %}
+{% block title %}{{ rule.name }} · Recurring · Peculium{% endblock %}
+{% block content %}
+<div class="stack-lg">
+  <div class="page-header">
+    <div class="page-header-main">
+      <a href="{% url 'recurring_list' %}" class="back-link">← Recurring rules</a>
+      <div class="page-title-row">
+        <h1 class="page-title break-words">{{ rule.name }}</h1>
+        {% if rule.posting_mode == "automatic" %}
+        <span class="badge badge-success">Automatic</span>
+        {% else %}
+        <span class="badge badge-neutral">Manual</span>
+        {% endif %}
+        {% if is_completed %}
+        <span class="badge badge-neutral">Completed</span>
+        {% elif not rule.is_active %}
+        <span class="badge badge-warning">Paused</span>
+        {% endif %}
+      </div>
+      <p class="page-subtitle">
+        {% if rule.kind == "external" %}
+          {{ rule.label }} · {{ rule.bucket.bank_account.name }} / {{ rule.bucket.name }}
+        {% else %}
+          Transfer: {{ rule.source_bucket.bank_account.name }} / {{ rule.source_bucket.name }}
+          → {{ rule.destination_bucket.bank_account.name }} / {{ rule.destination_bucket.name }}
+        {% endif %}
+      </p>
+    </div>
+
+    <div class="action-row">
+      <a href="{% url 'recurring_edit' rule.pk %}" class="btn btn-primary">Edit rule</a>
+      <form method="post" action="{% url 'recurring_toggle_active' rule.pk %}" class="inline-form">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{% url 'recurring_detail' rule.pk %}">
+        <button type="submit" class="btn btn-secondary">{% if rule.is_active %}Pause{% else %}Resume{% endif %}</button>
+      </form>
+      <form method="post" action="{% url 'recurring_delete' rule.pk %}" class="inline-form" onsubmit="return confirm('Delete recurring rule {{ rule.name|escapejs }}? Previously posted entries will remain in your ledger.');">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-danger">Delete</button>
+      </form>
+    </div>
+  </div>
+
+  {% if archived_warnings %}
+  <div class="alert alert-warning" role="alert">
+    {% for w in archived_warnings %}<p>{{ w }}</p>{% endfor %}
+  </div>
+  {% endif %}
+
+  <section class="balance-summary">
+    <div class="balance-metric">
+      <p class="eyebrow">Amount</p>
+      <p class="balance-metric-value tabular-nums {% if rule.kind == 'transfer' %}amount-neutral{% elif rule.amount < 0 %}amount-negative{% else %}amount-positive{% endif %}">
+        {% if rule.kind == "transfer" %}{{ rule.amount|eur }}{% else %}{{ rule.amount|signed_eur }}{% endif %}
+      </p>
+      <p class="balance-metric-meta">{% if rule.kind == "transfer" %}Internal transfer{% else %}External transaction{% endif %}</p>
+    </div>
+    <div class="balance-metric">
+      <p class="eyebrow">Schedule (UTC)</p>
+      <p class="balance-metric-value">{{ rule.get_frequency_display }}</p>
+      <p class="balance-metric-meta tabular-nums">
+        {% if rule.frequency == "monthly" and rule.monthly_day_rule == "first" %}
+          1st of month
+        {% elif rule.frequency == "monthly" and rule.monthly_day_rule == "last" %}
+          Last day of month
+        {% else %}
+          Anchor {{ rule.start_date|date:"Y-m-d" }}
+        {% endif %}{% if rule.end_date %} · Ends {{ rule.end_date|date:"Y-m-d" }}{% endif %}
+      </p>
+    </div>
+    <div class="balance-metric">
+      <p class="eyebrow">Next run (UTC)</p>
+      <p class="balance-metric-value tabular-nums">
+        {% if rule.next_run_date %}{{ rule.next_run_date|date:"Y-m-d" }}{% else %}—{% endif %}
+      </p>
+      <p class="balance-metric-meta">
+        {% if is_completed %}Finished{% elif not rule.is_active %}Paused{% else %}Due at 00:00 UTC{% endif %}
+      </p>
+    </div>
+  </section>
+
+  {% if rule.note %}
+  <p class="text-sm text-secondary">Note: {{ rule.note }}</p>
+  {% endif %}
+
+  {% if due_dates %}
+  <section class="card">
+    <div class="card-header">
+      <h2 class="card-title">Due occurrences</h2>
+      <span class="badge badge-warning badge-sm">{{ due_dates|length }}</span>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Scheduled date (UTC)</th>
+            <th class="text-right">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for d in due_dates %}
+          <tr>
+            <td class="tabular-nums">{{ d|date:"Y-m-d" }}</td>
+            <td class="text-right nowrap">
+              <div class="inline-actions">
+                <form method="post" action="{% url 'recurring_occurrence_post' rule.pk d|date:'Y-m-d' %}" class="inline-form">
+                  {% csrf_token %}
+                  <input type="hidden" name="next" value="{% url 'recurring_detail' rule.pk %}">
+                  <button type="submit" class="btn btn-primary btn-sm">Post</button>
+                </form>
+                <form method="post" action="{% url 'recurring_occurrence_skip' rule.pk d|date:'Y-m-d' %}" class="inline-form">
+                  {% csrf_token %}
+                  <input type="hidden" name="next" value="{% url 'recurring_detail' rule.pk %}">
+                  <button type="submit" class="btn btn-secondary btn-sm">Skip</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <div class="card-header">
+      <h2 class="card-title">Execution history</h2>
+      <span class="text-xs text-muted">{{ history|length }} total</span>
+    </div>
+
+    {% if history %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Scheduled (UTC)</th>
+            <th>Status</th>
+            <th class="col-hide-sm">Executed</th>
+            <th class="text-right">Entry</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in history %}
+          {% with occ=row.occurrence %}
+          <tr>
+            <td class="nowrap tabular-nums">{{ occ.scheduled_date|date:"Y-m-d" }}</td>
+            <td>
+              <div class="gap-inline">
+                {% if occ.status == "posted" %}
+                <span class="badge badge-success badge-sm">Posted</span>
+                {% else %}
+                <span class="badge badge-neutral badge-sm">Skipped</span>
+                {% endif %}
+                <span class="text-xs text-muted">{{ occ.get_trigger_display }}</span>
+              </div>
+            </td>
+            <td class="col-hide-sm text-xs text-muted nowrap tabular-nums">
+              {{ occ.executed_at|display_datetime:display_timezone }}{% if occ.executed_by %} · {{ occ.executed_by.username }}{% endif %}
+            </td>
+            <td class="text-right nowrap">
+              {% if occ.status == "skipped" %}
+                <span class="text-xs text-muted">—</span>
+              {% elif row.link_exists %}
+                {% if rule.kind == "external" %}
+                <a href="{% url 'transaction_edit' occ.ledger_entry_id %}" class="text-xs link-primary">Edit entry</a>
+                {% else %}
+                <a href="{% url 'transfer_edit' occ.transfer_group %}" class="text-xs link-primary">Edit transfer</a>
+                {% endif %}
+              {% else %}
+                <span class="text-xs text-muted">Deleted</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endwith %}
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="card-empty">No occurrences have been posted or skipped yet.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

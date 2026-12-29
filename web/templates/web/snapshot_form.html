@@ -1,5 +1,5 @@
 {% extends "web/base.html" %}
-{% load money %}
+{% load money display_time %}
 {% block title %}Record actual balance · {{ account.name }} · Peculium{% endblock %}
 {% block content %}
 <div class="narrow-page stack">
@@ -23,7 +23,7 @@
       <p class="snapshot-ref-value tabular-nums {% if latest_snapshot.actual_balance < 0 %}amount-negative{% endif %}">
         {{ latest_snapshot.actual_balance|eur }}
       </p>
-      <p class="snapshot-ref-meta tabular-nums">{{ latest_snapshot.taken_at|date:"Y-m-d H:i" }} UTC</p>
+      <p class="snapshot-ref-meta tabular-nums">{{ latest_snapshot.taken_at|display_datetime:display_timezone }}</p>
       {% else %}
       <p class="snapshot-ref-value amount-neutral">—</p>
       <p class="snapshot-ref-meta">No snapshot yet</p>

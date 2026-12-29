@@ -1,5 +1,5 @@
 {% extends "web/base.html" %}
-{% load money %}
+{% load money display_time %}
 {% block title %}Dashboard · Peculium{% endblock %}
 {% block content %}
 <div class="stack-lg">
@@ -17,6 +17,17 @@
       <a href="{% url 'account_create' %}" class="btn btn-secondary">+ Account</a>
     </div>
   </div>
+
+  {% if due_manual_count %}
+  <div class="alert alert-info due-banner" role="status">
+    <div class="due-banner-inner">
+      <p>
+        <strong>{{ due_manual_count }}</strong> recurring item{{ due_manual_count|pluralize }} due for manual review.
+      </p>
+      <a href="{% url 'recurring_list' %}" class="btn btn-secondary btn-sm">Review due items</a>
+    </div>
+  </div>
+  {% endif %}
 
   {% if dashboard.has_negative_balances %}
   <div class="alert alert-warning" role="alert">
@@ -76,7 +87,7 @@
             <span class="reconciliation-value tabular-nums {% if item.actual_balance < 0 %}amount-negative{% endif %}">
               {{ item.actual_balance|eur }}
             </span>
-            <span class="reconciliation-sub tabular-nums">{{ item.latest_snapshot.taken_at|date:"Y-m-d H:i" }} UTC</span>
+            <span class="reconciliation-sub tabular-nums">{{ item.latest_snapshot.taken_at|display_datetime:display_timezone }}</span>
             {% else %}
             <span class="reconciliation-value amount-neutral">—</span>
             <span class="reconciliation-sub">No snapshot</span>

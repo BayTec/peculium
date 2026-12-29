@@ -6,20 +6,21 @@ Milestones are numbered starting at **Milestone 1** and map directly to pre-1.0 
 
 All requirements, invariants, and build details are defined in [SPEC.md](SPEC.md).
 
-## Current Status (`0.2.0`)
+## Current Status (`0.3.0`)
 
-Milestone 2 (`0.2.0`) is complete with actual bank balance snapshots, history/rollback/revert, and one-click gap adjustment on top of the `ledger/` domain core, `web/` UI, household auth, and Horreum-style Docker Compose deployment:
-- `BankAccount`, `Bucket` (no forced `Unallocated/Available` bucket), signed `LedgerEntry` (`date`, `label`, `note`, `transfer_group`, `created_by`, `updated_by`, `updated_at`), `ActualBankBalanceSnapshot` (`note`, `created_by`), and `DisplayTimezonePreference`.
-- Services for account/bucket rename, archive/unarchive, empty-delete; external entry CRUD; atomic 2-leg bucket-to-bucket transfer create/update/delete; snapshot create/delete (rollback)/revert; and guarded `book_balance_gap_adjustment`.
-- Currency-scoped selectors (including `latest_snapshot`, `actual_balance`, `gap`, `account_snapshot_history`, and negative-balance warnings), UTC display-timezone helpers, and `audit_invariants` covering both ledger entries and snapshots.
-- `web/` UI with first-run household setup, login/logout, admin household user management, dashboard, account/bucket/transaction/transfer CRUD, side-by-side Actual vs. Calculated + Gap comparison, snapshot history/rollback/revert, and inline gap adjustment.
+Milestone 3 (`0.3.0`) is complete with on-demand templates, UTC recurring rules (external and internal transfers), idempotent manual/automatic posting, a background UTC scheduler loop, and a display-timezone settings UI on top of the `ledger/` domain core, `web/` UI, snapshots/reconciliation, and Horreum-style Docker Compose deployment:
+- `BankAccount`, `Bucket` (no forced `Unallocated/Available` bucket), signed `LedgerEntry`, `ActualBankBalanceSnapshot`, `DisplayTimezonePreference`, `TransactionTemplate`, `RecurringRule`, and `RecurringOccurrence`.
+- Pure UTC calendar recurrence helpers (`ledger/recurrence.py`) with anchored month-end (`Jan 31 -> Feb 28/29 -> Mar 31`) and leap-day (`Feb 29 -> Feb 28 -> Feb 29`) logic, `end_date`, and O(1) schedule validation.
+- Services for template CRUD/execution (with optional tweaks), recurring rule CRUD (future-only edits, pause/resume/delete preserving posted entries), shared DB-constraint-guarded idempotent `post_recurring_occurrence` / `skip_recurring_occurrence`, and `run_due_automatic_rules` chronological catch-up runner.
+- `run_recurring_scheduler` management command invoked by the optional POSIX background loop in `docker/entrypoint.sh` (`RECURRING_SCHEDULER_ENABLED=true`, `RECURRING_SCHEDULER_INTERVAL_SECONDS=300`, `00:00 UTC` due cutoff, full catch-up).
+- `web/` UI for `/templates/` (create/edit/delete/run with tweaks), `/recurring/` (due manual Post/Skip list, rule CRUD, pause/resume/delete, history), `/settings/` (presentation-only display timezone), and `display_datetime` template rendering.
 
 | Milestone | Version | Status | Focus |
 | --- | --- | --- | --- |
 | **Milestone 1** | `0.1.0` | **Done** | Web UI, household setup/auth & Horreum-style Docker Compose |
 | **Milestone 2** | `0.2.0` | **Done** | Actual bank balance snapshots, history/rollback & gap adjustment |
-| **Milestone 3** | `0.3.0` | **Next** | Recurring transactions (external & transfers) & on-demand templates |
-| **Milestone 4** | `0.4.0` | Planned | Budget insights, spending trends & search/filtering |
+| **Milestone 3** | `0.3.0` | **Done** | Recurring transactions (external & transfers) & on-demand templates |
+| **Milestone 4** | `0.4.0` | **Next** | Budget insights, spending trends & search/filtering |
 | **Milestone 5** | `0.5.0` | Planned | Installable PWA & mobile polish |
 | **Milestone 6** | `0.6.0` | Planned | Backups, exports, CI & public repo prep |
 

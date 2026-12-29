@@ -1,0 +1,231 @@
+{% extends "web/base.html" %}
+{% load money %}
+{% block title %}Recurring rules · Peculium{% endblock %}
+{% block content %}
+<div class="stack-lg">
+  <div class="page-header">
+    <div class="page-header-main">
+      <h1 class="page-title">Recurring rules</h1>
+      <p class="page-subtitle">Schedule external transactions and internal transfers in UTC. Manual rules appear below when due; automatic rules run via the background UTC scheduler.</p>
+    </div>
+    <div class="action-row">
+      <a href="{% url 'recurring_create' %}" class="btn btn-primary">+ New rule</a>
+    </div>
+  </div>
+
+  <section class="card">
+    <div class="card-header">
+      <div class="gap-inline">
+        <h2 class="card-title">Due manual items</h2>
+        {% if due_items %}
+        <span class="badge badge-warning badge-sm">{{ due_items|length }}</span>
+        {% endif %}
+      </div>
+      <span class="text-xs text-muted">UTC calendar cutoff</span>
+    </div>
+
+    {% if due_items %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Due date (UTC)</th>
+            <th>Rule</th>
+            <th class="text-right">Amount</th>
+            <th class="text-right">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in due_items %}
+          {% with rule=item.rule %}
+          <tr>
+            <td class="nowrap tabular-nums text-muted">
+              <div class="gap-inline">
+                <span>{{ item.scheduled_date|date:"Y-m-d" }}</span>
+                {% if item.is_overdue %}
+                <span class="badge badge-warning badge-sm">Overdue</span>
+                {% endif %}
+              </div>
+            </td>
+            <td>
+              <a href="{% url 'recurring_detail' rule.pk %}" class="entry-title link-hover-primary">{{ rule.name }}</a>
+              <p class="entry-note">
+                {% if rule.kind == "external" %}
+                  {{ rule.label }} · {{ rule.bucket.bank_account.name }} / {{ rule.bucket.name }}
+                {% else %}
+                  Transfer: {{ rule.source_bucket.bank_account.name }} / {{ rule.source_bucket.name }}
+                  → {{ rule.destination_bucket.bank_account.name }} / {{ rule.destination_bucket.name }}
+                {% endif %}
+              </p>
+              {% for w in item.archived_warnings %}
+              <p class="entry-warning">{{ w }}</p>
+              {% endfor %}
+            </td>
+            <td class="text-right nowrap font-semibold tabular-nums {% if rule.kind == 'transfer' %}amount-neutral{% elif rule.amount < 0 %}amount-negative{% else %}amount-positive{% endif %}">
+              {% if rule.kind == "transfer" %}{{ rule.amount|eur }}{% else %}{{ rule.amount|signed_eur }}{% endif %}
+            </td>
+            <td class="text-right nowrap">
+              <div class="inline-actions">
+                <form method="post" action="{% url 'recurring_occurrence_post' rule.pk item.scheduled_date|date:'Y-m-d' %}" class="inline-form">
+                  {% csrf_token %}
+                  <input type="hidden" name="next" value="{% url 'recurring_list' %}">
+                  <button type="submit" class="btn btn-primary btn-sm">Post</button>
+                </form>
+                <form method="post" action="{% url 'recurring_occurrence_skip' rule.pk item.scheduled_date|date:'Y-m-d' %}" class="inline-form">
+                  {% csrf_token %}
+                  <input type="hidden" name="next" value="{% url 'recurring_list' %}">
+                  <button type="submit" class="btn btn-secondary btn-sm">Skip</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% endwith %}
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="card-empty">No manual recurring items are due right now.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-header">
+      <h2 class="card-title">Active rules</h2>
+      <span class="text-xs text-muted">{{ active_rules|length }} active</span>
+    </div>
+
+    {% if active_rules %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Rule</th>
+            <th class="col-hide-sm">Schedule</th>
+            <th class="col-hide-sm">Next run (UTC)</th>
+            <th class="text-right">Amount</th>
+            <th class="text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in active_rules %}
+          {% with rule=item.rule %}
+          <tr>
+            <td>
+              <div class="gap-inline">
+                <a href="{% url 'recurring_detail' rule.pk %}" class="entry-title link-hover-primary">{{ rule.name }}</a>
+                {% if rule.posting_mode == "automatic" %}
+                <span class="badge badge-success badge-sm">Auto</span>
+                {% else %}
+                <span class="badge badge-neutral badge-sm">Manual</span>
+                {% endif %}
+                {% if item.due_count %}
+                <span class="badge badge-warning badge-sm">{{ item.due_count }} due</span>
+                {% endif %}
+              </div>
+              <p class="entry-note">
+                {% if rule.kind == "external" %}
+                  {{ rule.label }} · {{ rule.bucket.bank_account.name }} / {{ rule.bucket.name }}
+                {% else %}
+                  Transfer: {{ rule.source_bucket.bank_account.name }} / {{ rule.source_bucket.name }}
+                  → {{ rule.destination_bucket.bank_account.name }} / {{ rule.destination_bucket.name }}
+                {% endif %}
+              </p>
+              {% for w in item.archived_warnings %}
+              <p class="entry-warning">{{ w }}</p>
+              {% endfor %}
+            </td>
+            <td class="col-hide-sm text-secondary nowrap">
+              {{ rule.get_frequency_display }}
+              <p class="entry-audit">
+                {% if rule.frequency == "monthly" and rule.monthly_day_rule == "first" %}
+                  1st of month
+                {% elif rule.frequency == "monthly" and rule.monthly_day_rule == "last" %}
+                  Last day of month
+                {% else %}
+                  anchor {{ rule.start_date|date:"Y-m-d" }}
+                {% endif %}{% if rule.end_date %} · ends {{ rule.end_date|date:"Y-m-d" }}{% endif %}
+              </p>
+            </td>
+            <td class="col-hide-sm nowrap tabular-nums text-muted">
+              {% if rule.next_run_date %}{{ rule.next_run_date|date:"Y-m-d" }}{% else %}—{% endif %}
+            </td>
+            <td class="text-right nowrap font-semibold tabular-nums {% if rule.kind == 'transfer' %}amount-neutral{% elif rule.amount < 0 %}amount-negative{% else %}amount-positive{% endif %}">
+              {% if rule.kind == "transfer" %}{{ rule.amount|eur }}{% else %}{{ rule.amount|signed_eur }}{% endif %}
+            </td>
+            <td class="text-right nowrap">
+              <div class="inline-actions">
+                <a href="{% url 'recurring_detail' rule.pk %}" class="btn btn-secondary btn-sm">Open</a>
+                <a href="{% url 'recurring_edit' rule.pk %}" class="btn btn-secondary btn-sm">Edit</a>
+              </div>
+            </td>
+          </tr>
+          {% endwith %}
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty-state">
+      <p class="empty-state-title">No active recurring rules yet.</p>
+      <p class="empty-state-text">Automate fixed income, rent, subscriptions, and monthly bucket transfers.</p>
+      <a href="{% url 'recurring_create' %}" class="btn btn-primary empty-state-action">Create first rule</a>
+    </div>
+    {% endif %}
+  </section>
+
+  {% if inactive_rules %}
+  <section class="card">
+    <div class="card-header">
+      <h2 class="card-title">Paused &amp; completed rules</h2>
+      <span class="text-xs text-muted">{{ inactive_rules|length }}</span>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Rule</th>
+            <th class="col-hide-sm">Schedule</th>
+            <th class="text-right">Amount</th>
+            <th class="text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in inactive_rules %}
+          {% with rule=item.rule %}
+          <tr>
+            <td>
+              <div class="gap-inline">
+                <a href="{% url 'recurring_detail' rule.pk %}" class="entry-title link-hover-primary">{{ rule.name }}</a>
+                {% if item.is_completed %}
+                <span class="badge badge-neutral badge-sm">Completed</span>
+                {% else %}
+                <span class="badge badge-neutral badge-sm">Paused</span>
+                {% endif %}
+              </div>
+              <p class="entry-note">
+                {% if rule.kind == "external" %}
+                  {{ rule.label }} · {{ rule.bucket.bank_account.name }} / {{ rule.bucket.name }}
+                {% else %}
+                  Transfer: {{ rule.source_bucket.bank_account.name }} / {{ rule.source_bucket.name }}
+                  → {{ rule.destination_bucket.bank_account.name }} / {{ rule.destination_bucket.name }}
+                {% endif %}
+              </p>
+            </td>
+            <td class="col-hide-sm text-secondary nowrap">{{ rule.get_frequency_display }}</td>
+            <td class="text-right nowrap font-semibold tabular-nums {% if rule.kind == 'transfer' %}amount-neutral{% elif rule.amount < 0 %}amount-negative{% else %}amount-positive{% endif %}">
+              {% if rule.kind == "transfer" %}{{ rule.amount|eur }}{% else %}{{ rule.amount|signed_eur }}{% endif %}
+            </td>
+            <td class="text-right nowrap">
+              <a href="{% url 'recurring_detail' rule.pk %}" class="btn btn-secondary btn-sm">Open</a>
+            </td>
+          </tr>
+          {% endwith %}
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

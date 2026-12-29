@@ -1,4 +1,5 @@
 {% extends "web/base.html" %}
+{% load display_time %}
 {% block title %}{{ title }} · Peculium{% endblock %}
 {% block content %}
 <div class="narrow-page stack">
@@ -32,7 +33,7 @@
 
       {% if transfer %}
       <p class="form-meta">
-        Created by {{ transfer.created_by.username|default:"—" }} on {{ transfer.created_at|date:"Y-m-d H:i" }} UTC{% if transfer.updated_by %} · Last edited by {{ transfer.updated_by.username }} on {{ transfer.updated_at|date:"Y-m-d H:i" }} UTC{% endif %}.
+        Created by {{ transfer.created_by.username|default:"—" }} on {{ transfer.created_at|display_datetime:display_timezone }}{% if transfer.updated_by %} · Last edited by {{ transfer.updated_by.username }} on {{ transfer.updated_at|display_datetime:display_timezone }}{% endif %}.
       </p>
       {% endif %}
 

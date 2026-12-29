@@ -83,3 +83,63 @@ def validate_amount(amount, *, field="amount", allow_zero=False):
     if not allow_zero and normalized == 0:
         raise ValidationError({field: "Amount must not be zero."})
     return normalized
+
+
+VALID_KINDS = ("external", "transfer")
+VALID_DIRECTIONS = ("expense", "income")
+VALID_FREQUENCIES = ("daily", "weekly", "monthly", "yearly")
+VALID_MONTHLY_DAY_RULES = ("anchor", "first", "last")
+VALID_POSTING_MODES = ("manual", "automatic")
+
+
+def validate_kind(value, *, field="kind"):
+    if not isinstance(value, str):
+        raise ValidationError({field: "Kind must be external or transfer."})
+    normalized = value.strip().lower()
+    if normalized not in VALID_KINDS:
+        raise ValidationError({field: "Kind must be external or transfer."})
+    return normalized
+
+
+def validate_direction(value, *, field="direction"):
+    if not isinstance(value, str):
+        raise ValidationError({field: "Direction must be expense or income."})
+    normalized = value.strip().lower()
+    if normalized not in VALID_DIRECTIONS:
+        raise ValidationError({field: "Direction must be expense or income."})
+    return normalized
+
+
+def validate_frequency(value, *, field="frequency"):
+    if not isinstance(value, str):
+        raise ValidationError(
+            {field: "Frequency must be daily, weekly, monthly, or yearly."}
+        )
+    normalized = value.strip().lower()
+    if normalized not in VALID_FREQUENCIES:
+        raise ValidationError(
+            {field: "Frequency must be daily, weekly, monthly, or yearly."}
+        )
+    return normalized
+
+
+def validate_monthly_day_rule(value, *, field="monthly_day_rule"):
+    if not isinstance(value, str):
+        raise ValidationError(
+            {field: "Monthly day rule must be anchor, first, or last."}
+        )
+    normalized = value.strip().lower()
+    if normalized not in VALID_MONTHLY_DAY_RULES:
+        raise ValidationError(
+            {field: "Monthly day rule must be anchor, first, or last."}
+        )
+    return normalized
+
+
+def validate_posting_mode(value, *, field="posting_mode"):
+    if not isinstance(value, str):
+        raise ValidationError({field: "Posting mode must be manual or automatic."})
+    normalized = value.strip().lower()
+    if normalized not in VALID_POSTING_MODES:
+        raise ValidationError({field: "Posting mode must be manual or automatic."})
+    return normalized

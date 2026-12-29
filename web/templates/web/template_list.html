@@ -1,0 +1,98 @@
+{% extends "web/base.html" %}
+{% load money display_time %}
+{% block title %}Templates · Peculium{% endblock %}
+{% block content %}
+<div class="stack-lg">
+  <div class="page-header">
+    <div class="page-header-main">
+      <h1 class="page-title">On-demand templates</h1>
+      <p class="page-subtitle">Reusable external transactions and internal transfers. Templates never post on their own.</p>
+    </div>
+    <div class="action-row">
+      <a href="{% url 'template_create' %}" class="btn btn-primary">+ New template</a>
+    </div>
+  </div>
+
+  {% if templates %}
+  <section class="card">
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Template</th>
+            <th class="col-hide-sm">Target</th>
+            <th class="text-right">Amount</th>
+            <th class="text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in templates %}
+          {% with tpl=item.template %}
+          <tr>
+            <td>
+              <div class="gap-inline">
+                <p class="entry-title">{{ tpl.name }}</p>
+                {% if tpl.kind == "transfer" %}
+                <span class="badge badge-neutral badge-sm">Transfer</span>
+                {% else %}
+                <span class="badge badge-neutral badge-sm">External</span>
+                {% endif %}
+              </div>
+              {% if tpl.kind == "external" %}
+              <p class="entry-note">Label: {{ tpl.label }}{% if tpl.note %} · {{ tpl.note }}{% endif %}</p>
+              {% elif tpl.note %}
+              <p class="entry-note">{{ tpl.note }}</p>
+              {% endif %}
+              {% for w in item.archived_warnings %}
+              <p class="entry-warning">{{ w }}</p>
+              {% endfor %}
+              <p class="entry-audit">
+                {% if tpl.created_by %}by {{ tpl.created_by.username }} · {% endif %}updated {{ tpl.updated_at|display_datetime:display_timezone }}
+              </p>
+            </td>
+            <td class="col-hide-sm text-secondary">
+              {% if tpl.kind == "external" %}
+                {{ tpl.bucket.bank_account.name }} / {{ tpl.bucket.name }}
+              {% else %}
+                {{ tpl.source_bucket.bank_account.name }} / {{ tpl.source_bucket.name }}
+                →
+                {{ tpl.destination_bucket.bank_account.name }} / {{ tpl.destination_bucket.name }}
+              {% endif %}
+            </td>
+            <td class="text-right nowrap font-semibold tabular-nums {% if tpl.amount is None or tpl.kind == 'transfer' %}amount-neutral{% elif tpl.amount < 0 %}amount-negative{% else %}amount-positive{% endif %}">
+              {% if tpl.amount is None %}
+                {% if tpl.kind == "transfer" %}
+                  Variable
+                {% elif tpl.direction == "income" %}
+                  Variable (+)
+                {% else %}
+                  Variable (−)
+                {% endif %}
+              {% elif tpl.kind == "transfer" %}
+                {{ tpl.amount|eur }}
+              {% else %}
+                {{ tpl.amount|signed_eur }}
+              {% endif %}
+            </td>
+            <td class="text-right nowrap">
+              <div class="inline-actions">
+                <a href="{% url 'template_run' tpl.pk %}" class="btn btn-primary btn-sm">Run</a>
+                <a href="{% url 'template_edit' tpl.pk %}" class="btn btn-secondary btn-sm">Edit</a>
+              </div>
+            </td>
+          </tr>
+          {% endwith %}
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% else %}
+  <div class="empty-state">
+    <p class="empty-state-title">No templates yet.</p>
+    <p class="empty-state-text">Save routine groceries, bills, or regular transfers as templates to book them in one click with optional tweaks.</p>
+    <a href="{% url 'template_create' %}" class="btn btn-primary empty-state-action">Create first template</a>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

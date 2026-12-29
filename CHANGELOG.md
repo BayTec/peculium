@@ -2,6 +2,21 @@
 
 All notable changes to Peculium are documented in this file.
 
+## [0.3.0] - 2026-12-29
+
+Milestone 3: Recurring Transactions & On-Demand Templates.
+
+### Added
+- `TransactionTemplate`, `RecurringRule`, and `RecurringOccurrence` models (with Django `CheckConstraint`s and `UniqueConstraint(rule, scheduled_date)` idempotency guard) in `ledger/models.py` and migrations `0002_recurringrule_recurringoccurrence_and_more.py` + `0003_remove_transactiontemplate_template_amount_nonzero_and_more.py` (with `direction` backfill for existing external templates).
+- Optional default amounts on on-demand templates (`TransactionTemplate.amount` nullable + persisted `direction` for external templates), showing `Variable` in `/templates/` and requiring an amount when running the template.
+- Pure UTC calendar recurrence module `ledger/recurrence.py` supporting daily, weekly, monthly day options (`anchor` month-end `Jan 31 -> Feb 28/29 -> Mar 31`, `first` day of month, `last` day of month), anchored leap-day (`Feb 29 -> Feb 28 -> Feb 29`), `end_date`, `iter_due_dates`, O(1) `is_scheduled_date`, and `first_occurrence_on_or_after`.
+- Template and recurring rule validations, services (`create/update/delete/execute_template`, `create/update/pause/resume/delete_recurring_rule`, shared savepoint-guarded idempotent `post_recurring_occurrence` / `skip_recurring_occurrence`, and chronological catch-up `run_due_automatic_rules`), selectors (`list_templates`, `due_manual_occurrences`, `due_manual_count`, `list_recurring_rules`, `recurring_rule_detail`), and bucket/account delete guards protecting referenced buckets.
+- Extended `ledger.invariants.find_invariant_violations` (`audit_invariants`) to validate `TransactionTemplate`, `RecurringRule`, and `RecurringOccurrence`.
+- `python manage.py run_recurring_scheduler` management command (`--as-of YYYY-MM-DD`, `--quiet`) and optional POSIX background scheduler loop in `docker/entrypoint.sh` (`RECURRING_SCHEDULER_ENABLED=true`, `RECURRING_SCHEDULER_INTERVAL_SECONDS=300`) with `TERM`/`INT` cleanup, exposed in `docker-compose.yml` and `.env.example`.
+- Presentation-only display timezone rendering (`web/templatetags/display_time.py`, `web/context_processors.py`, `/settings/` page with `DisplayTimezoneForm`) updating aware timestamps across dashboard, account, snapshot, and form views while keeping storage and scheduling strictly UTC.
+- Web routes, forms, views, templates, and light/dark CSS helpers for `/templates/` (create/edit/delete/run with tweaks) and `/recurring/` (manual due list with Post/Skip, rule CRUD with future-only edits, pause/resume/delete, history), plus dashboard due-item banner and nav badge.
+- Ledger and web test suites: `ledger/tests/test_recurrence.py`, `ledger/tests/test_templates.py`, `ledger/tests/test_recurring.py`, `web/tests/test_templates_and_recurring.py`, and `web/tests/test_settings_timezone.py`.
+
 ## [0.2.0] - 2026-12-28
 
 Milestone 2: Actual Bank Balance Snapshots & Gap Reconciliation.

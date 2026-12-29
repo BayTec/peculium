@@ -78,4 +78,33 @@ urlpatterns = [
         views.transfer_delete_view,
         name="transfer_delete",
     ),
+    # Templates
+    path("templates/", views.template_list_view, name="template_list"),
+    path("templates/new/", views.template_create_view, name="template_create"),
+    path("templates/<int:pk>/edit/", views.template_edit_view, name="template_edit"),
+    path("templates/<int:pk>/delete/", views.template_delete_view, name="template_delete"),
+    path("templates/<int:pk>/run/", views.template_run_view, name="template_run"),
+    # Recurring rules
+    path("recurring/", views.recurring_list_view, name="recurring_list"),
+    path("recurring/new/", views.recurring_create_view, name="recurring_create"),
+    path("recurring/<int:pk>/", views.recurring_detail_view, name="recurring_detail"),
+    path("recurring/<int:pk>/edit/", views.recurring_edit_view, name="recurring_edit"),
+    path(
+        "recurring/<int:pk>/toggle-active/",
+        views.recurring_toggle_active_view,
+        name="recurring_toggle_active",
+    ),
+    path("recurring/<int:pk>/delete/", views.recurring_delete_view, name="recurring_delete"),
+    path(
+        "recurring/<int:pk>/occurrences/<str:scheduled_date>/post/",
+        views.recurring_occurrence_post_view,
+        name="recurring_occurrence_post",
+    ),
+    path(
+        "recurring/<int:pk>/occurrences/<str:scheduled_date>/skip/",
+        views.recurring_occurrence_skip_view,
+        name="recurring_occurrence_skip",
+    ),
+    # Settings
+    path("settings/", views.settings_view, name="settings"),
 ]

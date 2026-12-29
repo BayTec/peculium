@@ -1,6 +1,7 @@
 import re
 from datetime import timezone as datetime_timezone
 from decimal import Decimal, InvalidOperation
+from zoneinfo import available_timezones
 
 from django import forms
 from django.contrib.auth import get_user_model
@@ -9,14 +10,20 @@ from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.utils import timezone
 
-from ledger.models import BankAccount, Bucket
+from ledger.models import BankAccount, Bucket, RecurringRule, TransactionTemplate
+from ledger.timezones import validate_display_timezone
 from ledger.validations import (
     MONEY_MAX_DIGITS,
     MONEY_QUANTUM,
     validate_amount,
+    validate_direction,
+    validate_frequency,
+    validate_kind,
     validate_label,
+    validate_monthly_day_rule,
     validate_name,
     validate_note,
+    validate_posting_mode,
 )
 
 User = get_user_model()
@@ -451,3 +458,190 @@ class GapAdjustmentForm(forms.Form):
         except InvalidOperation as exc:
             raise ValidationError("Invalid expected gap value.") from exc
         return validate_amount(value, field="expected_gap", allow_zero=True)
+
+
+class TemplateForm(forms.Form):
+    KIND_CHOICES = TransactionTemplate.KIND_CHOICES
+    DIRECTION_CHOICES = (
+        ("expense", "Expense (−)"),
+        ("income", "Income (+)"),
+    )
+
+    name = forms.CharField(max_length=100, label="Template name")
+    kind = forms.ChoiceField(
+        choices=KIND_CHOICES,
+        initial=TransactionTemplate.KIND_EXTERNAL,
+        label="Type",
+    )
+    direction = forms.ChoiceField(
+        choices=DIRECTION_CHOICES,
+        initial="expense",
+        required=False,
+        label="Direction",
+    )
+    bucket = BucketChoiceField(
+        queryset=Bucket.objects.none(),
+        required=False,
+        label="Bucket",
+    )
+    source_bucket = BucketChoiceField(
+        queryset=Bucket.objects.none(),
+        required=False,
+        label="From bucket",
+    )
+    destination_bucket = BucketChoiceField(
+        queryset=Bucket.objects.none(),
+        required=False,
+        label="To bucket",
+    )
+    amount = EuroAmountField(required=False, label="Default amount (EUR, optional)")
+    label = forms.CharField(max_length=255, required=False, label="Label")
+    note = forms.CharField(
+        required=False,
+        label="Note (optional)",
+        widget=forms.Textarea(attrs={"rows": 2}),
+    )
+
+    def __init__(self, *args, include_bucket_pks=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        qs = _bucket_queryset(include_pks=include_bucket_pks)
+        self.fields["bucket"].queryset = qs
+        self.fields["source_bucket"].queryset = qs
+        self.fields["destination_bucket"].queryset = qs
+
+    def clean_name(self):
+        return validate_name(self.cleaned_data["name"])
+
+    def clean_kind(self):
+        return validate_kind(self.cleaned_data["kind"])
+
+    def clean_note(self):
+        return validate_note(self.cleaned_data.get("note", ""))
+
+    def clean(self):
+        cleaned = super().clean()
+        kind = cleaned.get("kind")
+        if kind == TransactionTemplate.KIND_EXTERNAL:
+            raw_direction = cleaned.get("direction") or TransactionTemplate.DIRECTION_EXPENSE
+            cleaned["direction"] = validate_direction(raw_direction)
+            if not cleaned.get("bucket"):
+                self.add_error("bucket", "Select a bucket for this transaction.")
+            raw_label = cleaned.get("label", "")
+            try:
+                cleaned["label"] = validate_label(raw_label)
+            except ValidationError as exc:
+                self.add_error("label", exc)
+            cleaned["source_bucket"] = None
+            cleaned["destination_bucket"] = None
+        elif kind == TransactionTemplate.KIND_TRANSFER:
+            source = cleaned.get("source_bucket")
+            destination = cleaned.get("destination_bucket")
+            if not source:
+                self.add_error("source_bucket", "Select a source bucket.")
+            if not destination:
+                self.add_error("destination_bucket", "Select a destination bucket.")
+            if source and destination and source.pk == destination.pk:
+                self.add_error(
+                    "destination_bucket",
+                    "Source and destination buckets must differ.",
+                )
+            cleaned["bucket"] = None
+            cleaned["label"] = ""
+            cleaned["direction"] = ""
+        return cleaned
+
+    def signed_amount(self):
+        amount = self.cleaned_data.get("amount")
+        if amount is None:
+            return None
+        if self.cleaned_data["kind"] == TransactionTemplate.KIND_EXTERNAL:
+            if self.cleaned_data.get("direction") == TransactionTemplate.DIRECTION_EXPENSE:
+                return -amount
+        return amount
+
+
+class RecurringRuleForm(TemplateForm):
+    amount = EuroAmountField(required=True, label="Amount (EUR)")
+    frequency = forms.ChoiceField(
+        choices=RecurringRule.FREQUENCY_CHOICES,
+        initial=RecurringRule.FREQUENCY_MONTHLY,
+        label="Frequency (UTC)",
+    )
+    monthly_day_rule = forms.ChoiceField(
+        choices=RecurringRule.MONTHLY_DAY_RULE_CHOICES,
+        initial=RecurringRule.MONTHLY_DAY_ANCHOR,
+        required=False,
+        label="Monthly day",
+    )
+    start_date = forms.DateField(
+        initial=lambda: timezone.now().date(),
+        label="Start date (UTC anchor)",
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        input_formats=["%Y-%m-%d"],
+    )
+    end_date = forms.DateField(
+        required=False,
+        label="End date (UTC, optional)",
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        input_formats=["%Y-%m-%d"],
+    )
+    posting_mode = forms.ChoiceField(
+        choices=RecurringRule.MODE_CHOICES,
+        initial=RecurringRule.MODE_MANUAL,
+        label="Posting mode",
+    )
+    is_active = forms.BooleanField(
+        required=False,
+        initial=True,
+        label="Active rule",
+        help_text="Paused rules stay in history and do not post or appear in the due list.",
+    )
+
+    def __init__(self, *args, include_bucket_pks=(), **kwargs):
+        super().__init__(*args, include_bucket_pks=include_bucket_pks, **kwargs)
+        self.fields["name"].label = "Rule name"
+
+    def clean_frequency(self):
+        return validate_frequency(self.cleaned_data["frequency"])
+
+    def clean_monthly_day_rule(self):
+        value = self.cleaned_data.get("monthly_day_rule") or RecurringRule.MONTHLY_DAY_ANCHOR
+        return validate_monthly_day_rule(value)
+
+    def clean_posting_mode(self):
+        return validate_posting_mode(self.cleaned_data["posting_mode"])
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("frequency") != RecurringRule.FREQUENCY_MONTHLY:
+            cleaned["monthly_day_rule"] = RecurringRule.MONTHLY_DAY_ANCHOR
+        start_date = cleaned.get("start_date")
+        end_date = cleaned.get("end_date")
+        if start_date and end_date and end_date < start_date:
+            self.add_error("end_date", "End date must be on or after the start date.")
+        return cleaned
+
+
+def _timezone_choices():
+    zones = sorted(available_timezones())
+    if "UTC" in zones:
+        zones.remove("UTC")
+    return [("UTC", "UTC (default)")] + [(tz, tz) for tz in zones]
+
+
+class DisplayTimezoneForm(forms.Form):
+    timezone = forms.ChoiceField(
+        choices=(),
+        label="Display timezone",
+        help_text=(
+            "Controls how timestamps are displayed in the UI only. "
+            "Storage, calculations, recurrence anchors, and scheduling always stay UTC."
+        ),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["timezone"].choices = _timezone_choices()
+
+    def clean_timezone(self):
+        return validate_display_timezone(self.cleaned_data["timezone"])

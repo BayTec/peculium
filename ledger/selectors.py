@@ -3,9 +3,19 @@ from decimal import Decimal
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
-from django.db.models import Sum
+from django.db.models import Q, Sum
 
-from ledger.models import ActualBankBalanceSnapshot, BankAccount, Bucket, LedgerEntry
+from ledger import recurrence
+from ledger.models import (
+    ActualBankBalanceSnapshot,
+    BankAccount,
+    Bucket,
+    LedgerEntry,
+    RecurringOccurrence,
+    RecurringRule,
+    TransactionTemplate,
+    utc_today,
+)
 from ledger.validations import validate_currency
 
 
@@ -13,15 +23,45 @@ def _decimal_total(value):
     return value if value is not None else Decimal("0.00")
 
 
+def _bucket_referenced_by_templates_or_rules(bucket):
+    return (
+        TransactionTemplate.objects.filter(
+            Q(bucket=bucket) | Q(source_bucket=bucket) | Q(destination_bucket=bucket)
+        ).exists()
+        or RecurringRule.objects.filter(
+            Q(bucket=bucket) | Q(source_bucket=bucket) | Q(destination_bucket=bucket)
+        ).exists()
+    )
+
+
+def _account_referenced_by_templates_or_rules(account):
+    return (
+        TransactionTemplate.objects.filter(
+            Q(bucket__bank_account=account)
+            | Q(source_bucket__bank_account=account)
+            | Q(destination_bucket__bank_account=account)
+        ).exists()
+        or RecurringRule.objects.filter(
+            Q(bucket__bank_account=account)
+            | Q(source_bucket__bank_account=account)
+            | Q(destination_bucket__bank_account=account)
+        ).exists()
+    )
+
+
 def can_delete_account(account):
     return (
         not LedgerEntry.objects.filter(bucket__bank_account=account).exists()
         and not ActualBankBalanceSnapshot.objects.filter(bank_account=account).exists()
+        and not _account_referenced_by_templates_or_rules(account)
     )
 
 
 def can_delete_bucket(bucket):
-    return not LedgerEntry.objects.filter(bucket=bucket).exists()
+    return (
+        not LedgerEntry.objects.filter(bucket=bucket).exists()
+        and not _bucket_referenced_by_templates_or_rules(bucket)
+    )
 
 
 def bucket_balance(bucket, *, currency="EUR"):
@@ -180,6 +220,16 @@ def dashboard_read_model(*, currency="EUR"):
     accounts_with_snapshots = set(latest_snapshot_by_account.keys())
     buckets_with_entries = set(bucket_totals.keys())
 
+    referenced_bucket_ids = set()
+    for row in TransactionTemplate.objects.values_list(
+        "bucket_id", "source_bucket_id", "destination_bucket_id"
+    ):
+        referenced_bucket_ids.update(pk for pk in row if pk is not None)
+    for row in RecurringRule.objects.values_list(
+        "bucket_id", "source_bucket_id", "destination_bucket_id"
+    ):
+        referenced_bucket_ids.update(pk for pk in row if pk is not None)
+
     buckets_by_account = defaultdict(list)
     for bucket in buckets:
         buckets_by_account[bucket.bank_account_id].append(bucket)
@@ -199,7 +249,10 @@ def dashboard_read_model(*, currency="EUR"):
 
         active_buckets = []
         archived_buckets = []
+        account_has_referenced_bucket = False
         for bucket in buckets_by_account[account.pk]:
+            if bucket.pk in referenced_bucket_ids:
+                account_has_referenced_bucket = True
             bal = bucket_totals.get(bucket.pk, Decimal("0.00"))
             bucket_warnings = []
             if bal < 0:
@@ -214,7 +267,10 @@ def dashboard_read_model(*, currency="EUR"):
                 "archived": bucket.archived,
                 "balance": bal,
                 "warnings": bucket_warnings,
-                "can_delete": bucket.pk not in buckets_with_entries,
+                "can_delete": (
+                    bucket.pk not in buckets_with_entries
+                    and bucket.pk not in referenced_bucket_ids
+                ),
             }
             if bucket.archived:
                 archived_buckets.append(item)
@@ -240,6 +296,7 @@ def dashboard_read_model(*, currency="EUR"):
             "can_delete": (
                 account.pk not in accounts_with_entries
                 and account.pk not in accounts_with_snapshots
+                and not account_has_referenced_bucket
             ),
             "active_buckets": active_buckets,
             "archived_buckets": archived_buckets,
@@ -510,4 +567,213 @@ def transfer_read_model(transfer_group):
         "updated_by": source_entry.updated_by,
         "created_at": source_entry.created_at,
         "updated_at": source_entry.updated_at,
+    }
+
+
+# --- Templates & Recurring Rules ---
+
+def _archived_target_warnings(obj):
+    warnings = []
+    if obj.kind == "external":
+        if obj.bucket and (obj.bucket.archived or obj.bucket.bank_account.archived):
+            warnings.append(
+                f"Target bucket '{obj.bucket.bank_account.name} / {obj.bucket.name}' is archived."
+            )
+    else:
+        if obj.source_bucket and (
+            obj.source_bucket.archived or obj.source_bucket.bank_account.archived
+        ):
+            warnings.append(
+                f"Source bucket '{obj.source_bucket.bank_account.name} / {obj.source_bucket.name}' is archived."
+            )
+        if obj.destination_bucket and (
+            obj.destination_bucket.archived or obj.destination_bucket.bank_account.archived
+        ):
+            warnings.append(
+                f"Destination bucket '{obj.destination_bucket.bank_account.name} / {obj.destination_bucket.name}' is archived."
+            )
+    return warnings
+
+
+def list_templates():
+    templates = list(
+        TransactionTemplate.objects.select_related(
+            "bucket__bank_account",
+            "source_bucket__bank_account",
+            "destination_bucket__bank_account",
+            "created_by",
+            "updated_by",
+        ).order_by("name", "pk")
+    )
+    return [
+        {
+            "template": tpl,
+            "archived_warnings": _archived_target_warnings(tpl),
+        }
+        for tpl in templates
+    ]
+
+
+def _rule_due_dates(rule, *, as_of_date, handled_dates):
+    if not rule.is_active or rule.next_run_date is None:
+        return []
+    return [
+        d
+        for d in recurrence.iter_due_dates(
+            rule.next_run_date,
+            as_of_date=as_of_date,
+            frequency=rule.frequency,
+            anchor_date=rule.start_date,
+            end_date=rule.end_date,
+            monthly_day_rule=rule.monthly_day_rule,
+        )
+        if d not in handled_dates
+    ]
+
+
+def due_manual_occurrences(*, as_of_date=None):
+    cutoff = utc_today() if as_of_date is None else as_of_date
+    rules = list(
+        RecurringRule.objects.filter(
+            is_active=True,
+            posting_mode=RecurringRule.MODE_MANUAL,
+            next_run_date__isnull=False,
+            next_run_date__lte=cutoff,
+        )
+        .select_related(
+            "bucket__bank_account",
+            "source_bucket__bank_account",
+            "destination_bucket__bank_account",
+        )
+        .order_by("next_run_date", "name", "pk")
+    )
+    if not rules:
+        return []
+
+    rule_ids = [r.pk for r in rules]
+    handled_by_rule = defaultdict(set)
+    for rule_id, scheduled_date in RecurringOccurrence.objects.filter(
+        rule_id__in=rule_ids
+    ).values_list("rule_id", "scheduled_date"):
+        handled_by_rule[rule_id].add(scheduled_date)
+
+    items = []
+    for rule in rules:
+        for due_date in _rule_due_dates(
+            rule,
+            as_of_date=cutoff,
+            handled_dates=handled_by_rule[rule.pk],
+        ):
+            items.append(
+                {
+                    "rule": rule,
+                    "scheduled_date": due_date,
+                    "is_overdue": due_date < cutoff,
+                    "archived_warnings": _archived_target_warnings(rule),
+                }
+            )
+    items.sort(key=lambda item: (item["scheduled_date"], item["rule"].name.lower(), item["rule"].pk))
+    return items
+
+
+def due_manual_count(*, as_of_date=None):
+    return len(due_manual_occurrences(as_of_date=as_of_date))
+
+
+def list_recurring_rules(*, as_of_date=None):
+    cutoff = utc_today() if as_of_date is None else as_of_date
+    rules = list(
+        RecurringRule.objects.select_related(
+            "bucket__bank_account",
+            "source_bucket__bank_account",
+            "destination_bucket__bank_account",
+            "created_by",
+            "updated_by",
+        ).order_by("name", "pk")
+    )
+    handled_by_rule = defaultdict(set)
+    counts_by_rule = defaultdict(int)
+    for rule_id, scheduled_date in RecurringOccurrence.objects.values_list(
+        "rule_id", "scheduled_date"
+    ):
+        handled_by_rule[rule_id].add(scheduled_date)
+        counts_by_rule[rule_id] += 1
+
+    active_rules = []
+    inactive_rules = []
+    for rule in rules:
+        due_dates = _rule_due_dates(
+            rule,
+            as_of_date=cutoff,
+            handled_dates=handled_by_rule[rule.pk],
+        )
+        is_completed = rule.next_run_date is None and rule.end_date is not None
+        item = {
+            "rule": rule,
+            "due_count": len(due_dates),
+            "next_due_date": due_dates[0] if due_dates else None,
+            "is_completed": is_completed,
+            "occurrence_count": counts_by_rule[rule.pk],
+            "archived_warnings": _archived_target_warnings(rule),
+        }
+        if rule.is_active and not is_completed:
+            active_rules.append(item)
+        else:
+            inactive_rules.append(item)
+
+    return {
+        "active_rules": active_rules,
+        "inactive_rules": inactive_rules,
+    }
+
+
+def recurring_rule_detail(rule, *, as_of_date=None):
+    cutoff = utc_today() if as_of_date is None else as_of_date
+    occurrences = list(
+        RecurringOccurrence.objects.filter(rule=rule)
+        .select_related("ledger_entry__bucket", "executed_by")
+        .order_by("-scheduled_date", "-executed_at", "-pk")
+    )
+    handled_dates = {occ.scheduled_date for occ in occurrences}
+    transfer_groups = {
+        occ.transfer_group for occ in occurrences if occ.transfer_group is not None
+    }
+    existing_transfer_groups = set()
+    if transfer_groups:
+        existing_transfer_groups = set(
+            LedgerEntry.objects.filter(transfer_group__in=transfer_groups)
+            .values_list("transfer_group", flat=True)
+            .distinct()
+        )
+
+    history = []
+    for occ in occurrences:
+        if occ.status == RecurringOccurrence.STATUS_POSTED:
+            if rule.kind == RecurringRule.KIND_EXTERNAL:
+                link_exists = occ.ledger_entry_id is not None
+            else:
+                link_exists = (
+                    occ.transfer_group is not None
+                    and occ.transfer_group in existing_transfer_groups
+                )
+        else:
+            link_exists = False
+        history.append(
+            {
+                "occurrence": occ,
+                "link_exists": link_exists,
+            }
+        )
+
+    due_dates = _rule_due_dates(
+        rule,
+        as_of_date=cutoff,
+        handled_dates=handled_dates,
+    )
+    return {
+        "rule": rule,
+        "due_dates": due_dates,
+        "archived_warnings": _archived_target_warnings(rule),
+        "history": history,
+        "is_completed": rule.next_run_date is None and rule.end_date is not None,
     }

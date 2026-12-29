@@ -1,6 +1,6 @@
 # Peculium Specification
 
-Status: **pre-alpha (`0.2.0`)**. Milestone 2 (`0.2.0`) is complete with actual bank balance snapshots, history/rollback/revert, and gap adjustment on top of the `ledger/` domain core, `web/` UI, household auth, and Horreum-style Docker Compose deployment. **Milestone 3 (`0.3.0`)** is next. See [ROADMAP.md](ROADMAP.md) for sequencing, versioning, and the end-of-milestone checklist.
+Status: **pre-alpha (`0.3.0`)**. Milestone 3 (`0.3.0`) is complete with on-demand templates, UTC recurring rules (external and internal transfers), idempotent manual/automatic posting, a background UTC scheduler loop, and a display-timezone settings UI on top of the `ledger/` domain core, `web/` UI, snapshots/reconciliation, and Horreum-style Docker Compose deployment. **Milestone 4 (`0.4.0`)** is next. See [ROADMAP.md](ROADMAP.md) for sequencing, versioning, and the end-of-milestone checklist.
 
 ## 1. Household, Accounts & Buckets
 
@@ -44,18 +44,23 @@ Status: **pre-alpha (`0.2.0`)**. Milestone 2 (`0.2.0`) is complete with actual b
 
 ## 6. Recurring Transactions & On-Demand Templates
 
-- **On-demand templates:** Reusable templates for both external transactions (e.g., routine groceries) and internal bucket-to-bucket transfers. Execute anytime with optional tweaks before booking; templates never post on their own.
+- **On-demand templates:** Reusable templates for both external transactions (e.g., routine groceries) and internal bucket-to-bucket transfers. Default amount is **optional** (variable-amount templates leave `amount` blank while preserving external direction `expense`/`income`, and require an amount when run). Execute anytime with optional tweaks before booking; templates never post on their own.
 - **Scheduled recurring rules:** Support **both** external transactions (e.g., monthly salary `+`, fixed bills `-`) and internal bucket-to-bucket transfers (e.g., monthly transfer into a cost-of-living bucket).
   - **Per-rule posting mode:**
     - **Manual:** appears on a due list with explicit **Post** or **Skip** actions.
     - **Automatic:** posted by a background UTC scheduler through the **same idempotent posting service**.
   - **Recurrence rules (UTC):**
     - Frequencies: **daily**, **weekly**, **monthly**, and **yearly**.
-    - **Monthly anchor:** `Jan 31 -> Feb 28 (or 29) -> Mar 31` (anchored to the original intended day, no drift).
+    - **Monthly day options:** **same day as start date** (`Jan 31 -> Feb 28 (or 29) -> Mar 31`, anchored to the original intended day, no drift), **first day of month** (always the `1st`), or **last day of month** (always the `28th/29th/30th/31st`).
     - **Yearly leap-day anchor:** `Feb 29 -> Feb 28` in non-leap years `-> Feb 29` in leap years.
     - **Skip:** posts nothing and does not stop future occurrences.
     - **Edits:** editing a rule affects future occurrences only; already-posted entries remain unchanged.
-  - Both Manual and Automatic posting require uniqueness/idempotency under retries and concurrency. Scheduler operational details (technology, interval, missed-run policy, time-of-day) will be finalized in Milestone 3 (`0.3.0`).
+  - Both Manual and Automatic posting enforce uniqueness/idempotency via a database `UniqueConstraint(rule, scheduled_date)` inside `@transaction.atomic` + nested savepoint `IntegrityError` handling.
+  - **Finalized scheduler policy (`0.3.0`):**
+    - **Technology:** Management command `python manage.py run_recurring_scheduler` (single pass, supports `--as-of YYYY-MM-DD` and `--quiet`) invoked by a lightweight POSIX background shell loop in `docker/entrypoint.sh` with clean `TERM`/`INT` forwarding (no Celery, Redis, or cron daemon).
+    - **Interval & toggle:** Default `300` seconds (5 minutes) via `RECURRING_SCHEDULER_INTERVAL_SECONDS`, toggleable via `RECURRING_SCHEDULER_ENABLED=true`.
+    - **Time-of-day (UTC):** Occurrences become due at **`00:00 UTC`** on their `scheduled_date`.
+    - **Missed-run policy:** **Full chronological catch-up** per missed occurrence through the same idempotent posting service (never dropped or lumped).
 
 ## 7. Budget Monitoring & Insights
 

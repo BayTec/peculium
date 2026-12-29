@@ -1,5 +1,5 @@
 {% extends "web/base.html" %}
-{% load money %}
+{% load money display_time %}
 {% block title %}{{ account.name }} · Peculium{% endblock %}
 {% block content %}
 <div class="stack-lg">
@@ -57,7 +57,7 @@
         {{ actual_balance|eur }}
       </p>
       <p class="balance-metric-meta tabular-nums">
-        as of {{ latest_snapshot.taken_at|date:"Y-m-d H:i" }} UTC{% if latest_snapshot.created_by %} · {{ latest_snapshot.created_by.username }}{% endif %}
+        as of {{ latest_snapshot.taken_at|display_datetime:display_timezone }}{% if latest_snapshot.created_by %} · {{ latest_snapshot.created_by.username }}{% endif %}
       </p>
       {% else %}
       <p class="balance-metric-value amount-neutral">—</p>
@@ -203,7 +203,7 @@
       <table class="data-table">
         <thead>
           <tr>
-            <th>Taken at (UTC)</th>
+            <th>Taken at</th>
             <th class="text-right">Actual balance</th>
             <th class="text-right col-hide-sm">Change</th>
             <th class="col-hide-sm">Note / By</th>
@@ -215,7 +215,7 @@
           <tr>
             <td class="nowrap tabular-nums text-muted">
               <div class="gap-inline">
-                <span>{{ snap.taken_at|date:"Y-m-d H:i" }}</span>
+                <span>{{ snap.taken_at|display_datetime:display_timezone }}</span>
                 {% if snap.is_latest %}
                 <span class="badge badge-success badge-sm">Current</span>
                 {% endif %}

@@ -1,0 +1,125 @@
+{% extends "web/base.html" %}
+{% load display_time %}
+{% block title %}{{ title }} · Peculium{% endblock %}
+{% block content %}
+<div class="narrow-page stack">
+  <div>
+    <a href="{% url 'template_list' %}" class="back-link">← Templates</a>
+    <h1 class="page-title">{{ title }}</h1>
+    <p class="page-subtitle">Templates never post automatically. You can tweak values each time you run one.</p>
+  </div>
+
+  <div class="card card-padded"
+       x-data="{
+         kind: '{{ form.kind.value|default:"external"|escapejs }}',
+         direction: '{{ form.direction.value|default:"expense"|escapejs }}'
+       }">
+    <form method="post" class="form-stack">
+      {% csrf_token %}
+
+      {% if form.non_field_errors %}
+      <div class="alert alert-danger alert-compact">{{ form.non_field_errors|join:" " }}</div>
+      {% endif %}
+
+      <div class="form-field">
+        <label for="{{ form.name.id_for_label }}" class="form-label">{{ form.name.label }}</label>
+        {{ form.name }}
+        {% if form.name.errors %}<p class="form-error">{{ form.name.errors|join:" " }}</p>{% endif %}
+      </div>
+
+      <div class="form-field">
+        <span class="form-label">{{ form.kind.label }}</span>
+        <input type="hidden" name="kind" :value="kind" value="{{ form.kind.value|default:'external' }}">
+        <div class="segment-group">
+          <button type="button" @click="kind = 'external'"
+            :class="{ 'is-active': kind === 'external' }"
+            class="segment-btn">
+            External transaction
+          </button>
+          <button type="button" @click="kind = 'transfer'"
+            :class="{ 'is-active': kind === 'transfer' }"
+            class="segment-btn">
+            Internal transfer
+          </button>
+        </div>
+        {% if form.kind.errors %}<p class="form-error">{{ form.kind.errors|join:" " }}</p>{% endif %}
+      </div>
+
+      <div class="form-field" x-show="kind === 'external'">
+        <span class="form-label">{{ form.direction.label }}</span>
+        <input type="hidden" name="direction" :value="direction" value="{{ form.direction.value|default:'expense' }}">
+        <div class="segment-group">
+          <button type="button" @click="direction = 'expense'"
+            :class="{ 'is-expense': direction === 'expense' }"
+            class="segment-btn">
+            Expense (−)
+          </button>
+          <button type="button" @click="direction = 'income'"
+            :class="{ 'is-income': direction === 'income' }"
+            class="segment-btn">
+            Income (+)
+          </button>
+        </div>
+        {% if form.direction.errors %}<p class="form-error">{{ form.direction.errors|join:" " }}</p>{% endif %}
+      </div>
+
+      <div class="form-field" x-show="kind === 'external'">
+        <label for="{{ form.bucket.id_for_label }}" class="form-label">{{ form.bucket.label }}</label>
+        {{ form.bucket }}
+        {% if form.bucket.errors %}<p class="form-error">{{ form.bucket.errors|join:" " }}</p>{% endif %}
+      </div>
+
+      <div class="form-field" x-show="kind === 'transfer'" x-cloak>
+        <label for="{{ form.source_bucket.id_for_label }}" class="form-label">{{ form.source_bucket.label }}</label>
+        {{ form.source_bucket }}
+        {% if form.source_bucket.errors %}<p class="form-error">{{ form.source_bucket.errors|join:" " }}</p>{% endif %}
+      </div>
+
+      <div class="form-field" x-show="kind === 'transfer'" x-cloak>
+        <label for="{{ form.destination_bucket.id_for_label }}" class="form-label">{{ form.destination_bucket.label }}</label>
+        {{ form.destination_bucket }}
+        {% if form.destination_bucket.errors %}<p class="form-error">{{ form.destination_bucket.errors|join:" " }}</p>{% endif %}
+      </div>
+
+      <div class="form-field">
+        <label for="{{ form.amount.id_for_label }}" class="form-label">{{ form.amount.label }}</label>
+        {{ form.amount }}
+        <p class="form-help">Optional. Leave blank to enter the amount when running the template (positive EUR, up to 2 decimals, e.g. 54,44 or 54.44).</p>
+        {% if form.amount.errors %}<p class="form-error">{{ form.amount.errors|join:" " }}</p>{% endif %}
+      </div>
+
+      <div class="form-field" x-show="kind === 'external'">
+        <label for="{{ form.label.id_for_label }}" class="form-label">{{ form.label.label }}</label>
+        {{ form.label }}
+        {% if form.label.errors %}<p class="form-error">{{ form.label.errors|join:" " }}</p>{% endif %}
+      </div>
+
+      <div class="form-field">
+        <label for="{{ form.note.id_for_label }}" class="form-label">{{ form.note.label }}</label>
+        {{ form.note }}
+        {% if form.note.errors %}<p class="form-error">{{ form.note.errors|join:" " }}</p>{% endif %}
+      </div>
+
+      {% if template %}
+      <p class="form-meta">
+        Created by {{ template.created_by.username|default:"—" }} on {{ template.created_at|display_datetime:display_timezone }}{% if template.updated_by %} · Last edited by {{ template.updated_by.username }} on {{ template.updated_at|display_datetime:display_timezone }}{% endif %}.
+      </p>
+      {% endif %}
+
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary">{{ submit_label }}</button>
+        <a href="{% url 'template_list' %}" class="btn btn-secondary">Cancel</a>
+      </div>
+    </form>
+
+    {% if template %}
+    <div class="form-divider">
+      <form method="post" action="{% url 'template_delete' template.pk %}" onsubmit="return confirm('Delete template {{ template.name|escapejs }}?');">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-danger">Delete template</button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

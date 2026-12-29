@@ -1,0 +1,71 @@
+{% extends "web/base.html" %}
+{% block title %}Run template: {{ template.name }} · Peculium{% endblock %}
+{% block content %}
+<div class="narrow-page stack">
+  <div>
+    <a href="{% url 'template_list' %}" class="back-link">← Templates</a>
+    <h1 class="page-title">Run template: {{ template.name }}</h1>
+    <p class="page-subtitle">
+      {% if template.amount is None %}
+        This template has no default amount. Enter an amount and review all values before booking.
+      {% else %}
+        Review or tweak values before booking. Running a template never modifies the saved template.
+      {% endif %}
+    </p>
+  </div>
+
+  <div class="card card-padded" {% if is_external %}x-data="{ direction: '{{ form.direction.value|default:"expense"|escapejs }}' }"{% endif %}>
+    <form method="post" class="form-stack">
+      {% csrf_token %}
+
+      {% if form.non_field_errors %}
+      <div class="alert alert-danger alert-compact">{{ form.non_field_errors|join:" " }}</div>
+      {% endif %}
+
+      {% if is_external %}
+      <div class="form-field">
+        <span class="form-label">Type</span>
+        <input type="hidden" name="direction" :value="direction" value="{{ form.direction.value|default:'expense' }}">
+        <div class="segment-group">
+          <button type="button" @click="direction = 'expense'"
+            :class="{ 'is-expense': direction === 'expense' }"
+            class="segment-btn">
+            Expense (−)
+          </button>
+          <button type="button" @click="direction = 'income'"
+            :class="{ 'is-income': direction === 'income' }"
+            class="segment-btn">
+            Income (+)
+          </button>
+        </div>
+        {% if form.direction.errors %}
+        <p class="form-error">{{ form.direction.errors|join:" " }}</p>
+        {% endif %}
+      </div>
+      {% endif %}
+
+      {% for field in form %}
+        {% if not is_external or field.name != "direction" %}
+        <div class="form-field">
+          <label for="{{ field.id_for_label }}" class="form-label">{{ field.label }}</label>
+          {{ field }}
+          {% if field.name == "amount" %}
+          <p class="form-help">Positive EUR amount, up to 2 decimals (e.g. 54,44 or 54.44).</p>
+          {% endif %}
+          {% if field.errors %}
+          <p class="form-error">{{ field.errors|join:" " }}</p>
+          {% endif %}
+        </div>
+        {% endif %}
+      {% endfor %}
+
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary">
+          {% if is_external %}Book transaction{% else %}Book transfer{% endif %}
+        </button>
+        <a href="{% url 'template_list' %}" class="btn btn-secondary">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

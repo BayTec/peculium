@@ -1,0 +1,48 @@
+{% extends "web/base.html" %}
+{% load display_time %}
+{% block title %}Settings · Peculium{% endblock %}
+{% block content %}
+<div class="narrow-page stack">
+  <div>
+    <h1 class="page-title">Settings</h1>
+    <p class="page-subtitle">Configure how timestamps are displayed in the web interface. All stored instants, calculations, recurrence anchors, and scheduling stay strictly in UTC.</p>
+  </div>
+
+  <div class="snapshot-ref">
+    <div>
+      <p class="eyebrow">Current UTC time</p>
+      <p class="snapshot-ref-value tabular-nums">{{ now_utc|display_datetime:"UTC" }}</p>
+      <p class="snapshot-ref-meta">Authoritative storage &amp; schedule clock</p>
+    </div>
+    <div>
+      <p class="eyebrow">Current display time ({{ current_timezone }})</p>
+      <p class="snapshot-ref-value tabular-nums">{{ now_utc|display_datetime:current_timezone }}</p>
+      <p class="snapshot-ref-meta">Presentation only</p>
+    </div>
+  </div>
+
+  <div class="card card-padded">
+    <form method="post" class="form-stack">
+      {% csrf_token %}
+
+      {% if form.non_field_errors %}
+      <div class="alert alert-danger alert-compact">{{ form.non_field_errors|join:" " }}</div>
+      {% endif %}
+
+      <div class="form-field">
+        <label for="{{ form.timezone.id_for_label }}" class="form-label">{{ form.timezone.label }}</label>
+        {{ form.timezone }}
+        <p class="form-help">{{ form.timezone.help_text }}</p>
+        {% if form.timezone.errors %}
+        <p class="form-error">{{ form.timezone.errors|join:" " }}</p>
+        {% endif %}
+      </div>
+
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary">Save timezone</button>
+        <a href="{% url 'dashboard' %}" class="btn btn-secondary">Back to dashboard</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

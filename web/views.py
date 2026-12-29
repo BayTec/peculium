@@ -1,3 +1,4 @@
+from datetime import date as date_type
 from decimal import Decimal
 from functools import wraps
 from urllib.parse import urlencode
@@ -11,20 +12,32 @@ from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods, require_POST
 
 from ledger import selectors, services
-from ledger.models import ActualBankBalanceSnapshot, BankAccount, Bucket, LedgerEntry
+from ledger.models import (
+    ActualBankBalanceSnapshot,
+    BankAccount,
+    Bucket,
+    LedgerEntry,
+    RecurringOccurrence,
+    RecurringRule,
+    TransactionTemplate,
+)
 from web.forms import (
     AccountForm,
     BankBalanceSnapshotForm,
     BucketForm,
+    DisplayTimezoneForm,
     ExternalTransactionForm,
     GapAdjustmentForm,
     HouseholdUserCreateForm,
     HouseholdUserPasswordForm,
+    RecurringRuleForm,
     SetupAdminForm,
+    TemplateForm,
     TransferForm,
     format_amount_input,
 )
@@ -918,3 +931,519 @@ def transfer_delete_view(request, transfer_group):
     services.delete_transfer(transfer["transfer_group"])
     messages.success(request, "Transfer deleted.")
     return redirect("account_detail", pk=account_pk)
+
+
+# --- On-Demand Templates ---
+
+def _template_or_rule_bucket_pks(obj):
+    return tuple(
+        pk
+        for pk in (obj.bucket_id, obj.source_bucket_id, obj.destination_bucket_id)
+        if pk is not None
+    )
+
+
+def _template_or_rule_initial(obj):
+    initial = {
+        "name": obj.name,
+        "kind": obj.kind,
+        "amount": format_amount_input(obj.amount),
+        "label": obj.label,
+        "note": obj.note,
+    }
+    if obj.kind == "external":
+        if hasattr(obj, "direction") and obj.direction:
+            initial["direction"] = obj.direction
+        else:
+            initial["direction"] = "income" if (obj.amount is not None and obj.amount > 0) else "expense"
+        initial["bucket"] = obj.bucket_id
+    else:
+        initial["direction"] = "expense"
+        initial["source_bucket"] = obj.source_bucket_id
+        initial["destination_bucket"] = obj.destination_bucket_id
+    return initial
+
+
+@household_login_required
+@require_http_methods(["GET"])
+def template_list_view(request):
+    return render(
+        request,
+        "web/template_list.html",
+        {"templates": selectors.list_templates()},
+    )
+
+
+@household_login_required
+@require_http_methods(["GET", "POST"])
+def template_create_view(request):
+    if request.method == "POST":
+        form = TemplateForm(request.POST)
+        if form.is_valid():
+            try:
+                tpl = services.create_template(
+                    name=form.cleaned_data["name"],
+                    kind=form.cleaned_data["kind"],
+                    direction=form.cleaned_data.get("direction", ""),
+                    amount=form.signed_amount(),
+                    bucket=form.cleaned_data.get("bucket"),
+                    source_bucket=form.cleaned_data.get("source_bucket"),
+                    destination_bucket=form.cleaned_data.get("destination_bucket"),
+                    label=form.cleaned_data.get("label", ""),
+                    note=form.cleaned_data.get("note", ""),
+                    actor=request.user,
+                )
+            except ValidationError as exc:
+                _attach_validation_errors(form, exc)
+            else:
+                messages.success(request, f"Template '{tpl.name}' created.")
+                return redirect("template_list")
+    else:
+        form = TemplateForm()
+    return render(
+        request,
+        "web/template_form.html",
+        {
+            "form": form,
+            "title": "New template",
+            "submit_label": "Create template",
+        },
+    )
+
+
+@household_login_required
+@require_http_methods(["GET", "POST"])
+def template_edit_view(request, pk):
+    tpl = get_object_or_404(
+        TransactionTemplate.objects.select_related(
+            "bucket__bank_account",
+            "source_bucket__bank_account",
+            "destination_bucket__bank_account",
+            "created_by",
+            "updated_by",
+        ),
+        pk=pk,
+    )
+    include_pks = _template_or_rule_bucket_pks(tpl)
+    if request.method == "POST":
+        form = TemplateForm(request.POST, include_bucket_pks=include_pks)
+        if form.is_valid():
+            try:
+                services.update_template(
+                    tpl,
+                    name=form.cleaned_data["name"],
+                    kind=form.cleaned_data["kind"],
+                    direction=form.cleaned_data.get("direction", ""),
+                    amount=form.signed_amount(),
+                    bucket=form.cleaned_data.get("bucket"),
+                    source_bucket=form.cleaned_data.get("source_bucket"),
+                    destination_bucket=form.cleaned_data.get("destination_bucket"),
+                    label=form.cleaned_data.get("label", ""),
+                    note=form.cleaned_data.get("note", ""),
+                    actor=request.user,
+                )
+            except ValidationError as exc:
+                _attach_validation_errors(form, exc)
+            else:
+                messages.success(request, f"Template '{tpl.name}' updated.")
+                return redirect("template_list")
+    else:
+        form = TemplateForm(
+            initial=_template_or_rule_initial(tpl),
+            include_bucket_pks=include_pks,
+        )
+    return render(
+        request,
+        "web/template_form.html",
+        {
+            "form": form,
+            "template": tpl,
+            "title": f"Edit template: {tpl.name}",
+            "submit_label": "Save template",
+        },
+    )
+
+
+@household_login_required
+@require_POST
+def template_delete_view(request, pk):
+    tpl = get_object_or_404(TransactionTemplate, pk=pk)
+    name = tpl.name
+    services.delete_template(tpl)
+    messages.success(request, f"Template '{name}' deleted.")
+    return redirect("template_list")
+
+
+@household_login_required
+@require_http_methods(["GET", "POST"])
+def template_run_view(request, pk):
+    tpl = get_object_or_404(
+        TransactionTemplate.objects.select_related(
+            "bucket__bank_account",
+            "source_bucket__bank_account",
+            "destination_bucket__bank_account",
+        ),
+        pk=pk,
+    )
+    include_pks = _template_or_rule_bucket_pks(tpl)
+    is_external = tpl.kind == TransactionTemplate.KIND_EXTERNAL
+
+    if request.method == "POST":
+        if is_external:
+            form = ExternalTransactionForm(request.POST, include_bucket_pks=include_pks)
+            if form.is_valid():
+                try:
+                    entry = services.execute_template(
+                        tpl,
+                        bucket=form.cleaned_data["bucket"],
+                        amount=form.signed_amount(),
+                        label=form.cleaned_data["label"],
+                        date=form.cleaned_data["date"],
+                        note=form.cleaned_data["note"],
+                        actor=request.user,
+                    )
+                except ValidationError as exc:
+                    _attach_validation_errors(form, exc)
+                else:
+                    messages.success(
+                        request,
+                        f"Booked transaction '{entry.label}' from template '{tpl.name}'.",
+                    )
+                    return redirect("account_detail", pk=entry.bucket.bank_account_id)
+        else:
+            form = TransferForm(request.POST, include_bucket_pks=include_pks)
+            if form.is_valid():
+                try:
+                    src, _ = services.execute_template(
+                        tpl,
+                        source_bucket=form.cleaned_data["source"],
+                        destination_bucket=form.cleaned_data["destination"],
+                        amount=form.cleaned_data["amount"],
+                        date=form.cleaned_data["date"],
+                        note=form.cleaned_data["note"],
+                        actor=request.user,
+                    )
+                except ValidationError as exc:
+                    _attach_validation_errors(form, exc)
+                else:
+                    messages.success(
+                        request,
+                        f"Booked transfer from template '{tpl.name}'.",
+                    )
+                    return redirect("account_detail", pk=src.bucket.bank_account_id)
+    else:
+        today_iso = timezone.now().date().isoformat()
+        if is_external:
+            form = ExternalTransactionForm(
+                initial={
+                    "direction": tpl.direction or ("income" if (tpl.amount is not None and tpl.amount > 0) else "expense"),
+                    "bucket": tpl.bucket_id,
+                    "amount": format_amount_input(tpl.amount),
+                    "label": tpl.label,
+                    "date": today_iso,
+                    "note": tpl.note,
+                },
+                include_bucket_pks=include_pks,
+            )
+        else:
+            form = TransferForm(
+                initial={
+                    "source": tpl.source_bucket_id,
+                    "destination": tpl.destination_bucket_id,
+                    "amount": format_amount_input(tpl.amount),
+                    "date": today_iso,
+                    "note": tpl.note,
+                },
+                include_bucket_pks=include_pks,
+            )
+
+    return render(
+        request,
+        "web/template_run.html",
+        {
+            "template": tpl,
+            "form": form,
+            "is_external": is_external,
+        },
+    )
+
+
+# --- Recurring Rules ---
+
+def _parse_scheduled_date(raw_date):
+    try:
+        return date_type.fromisoformat(raw_date)
+    except ValueError:
+        raise Http404("Invalid scheduled date.")
+
+
+@household_login_required
+@require_http_methods(["GET"])
+def recurring_list_view(request):
+    rules_data = selectors.list_recurring_rules()
+    due_items = selectors.due_manual_occurrences()
+    return render(
+        request,
+        "web/recurring_list.html",
+        {
+            "due_items": due_items,
+            "active_rules": rules_data["active_rules"],
+            "inactive_rules": rules_data["inactive_rules"],
+        },
+    )
+
+
+@household_login_required
+@require_http_methods(["GET", "POST"])
+def recurring_create_view(request):
+    if request.method == "POST":
+        form = RecurringRuleForm(request.POST)
+        if form.is_valid():
+            try:
+                rule = services.create_recurring_rule(
+                    name=form.cleaned_data["name"],
+                    kind=form.cleaned_data["kind"],
+                    amount=form.signed_amount(),
+                    frequency=form.cleaned_data["frequency"],
+                    monthly_day_rule=form.cleaned_data["monthly_day_rule"],
+                    start_date=form.cleaned_data["start_date"],
+                    end_date=form.cleaned_data.get("end_date"),
+                    posting_mode=form.cleaned_data["posting_mode"],
+                    is_active=bool(form.cleaned_data.get("is_active")),
+                    bucket=form.cleaned_data.get("bucket"),
+                    source_bucket=form.cleaned_data.get("source_bucket"),
+                    destination_bucket=form.cleaned_data.get("destination_bucket"),
+                    label=form.cleaned_data.get("label", ""),
+                    note=form.cleaned_data.get("note", ""),
+                    actor=request.user,
+                )
+            except ValidationError as exc:
+                _attach_validation_errors(form, exc)
+            else:
+                messages.success(request, f"Recurring rule '{rule.name}' created.")
+                return redirect("recurring_detail", pk=rule.pk)
+    else:
+        form = RecurringRuleForm()
+    return render(
+        request,
+        "web/recurring_form.html",
+        {
+            "form": form,
+            "title": "New recurring rule",
+            "submit_label": "Create rule",
+        },
+    )
+
+
+@household_login_required
+@require_http_methods(["GET"])
+def recurring_detail_view(request, pk):
+    rule = get_object_or_404(
+        RecurringRule.objects.select_related(
+            "bucket__bank_account",
+            "source_bucket__bank_account",
+            "destination_bucket__bank_account",
+            "created_by",
+            "updated_by",
+        ),
+        pk=pk,
+    )
+    detail = selectors.recurring_rule_detail(rule)
+    return render(request, "web/recurring_detail.html", detail)
+
+
+@household_login_required
+@require_http_methods(["GET", "POST"])
+def recurring_edit_view(request, pk):
+    rule = get_object_or_404(
+        RecurringRule.objects.select_related(
+            "bucket__bank_account",
+            "source_bucket__bank_account",
+            "destination_bucket__bank_account",
+            "created_by",
+            "updated_by",
+        ),
+        pk=pk,
+    )
+    include_pks = _template_or_rule_bucket_pks(rule)
+    if request.method == "POST":
+        form = RecurringRuleForm(request.POST, include_bucket_pks=include_pks)
+        if form.is_valid():
+            try:
+                services.update_recurring_rule(
+                    rule,
+                    name=form.cleaned_data["name"],
+                    kind=form.cleaned_data["kind"],
+                    amount=form.signed_amount(),
+                    frequency=form.cleaned_data["frequency"],
+                    monthly_day_rule=form.cleaned_data["monthly_day_rule"],
+                    start_date=form.cleaned_data["start_date"],
+                    end_date=form.cleaned_data.get("end_date"),
+                    posting_mode=form.cleaned_data["posting_mode"],
+                    is_active=bool(form.cleaned_data.get("is_active")),
+                    bucket=form.cleaned_data.get("bucket"),
+                    source_bucket=form.cleaned_data.get("source_bucket"),
+                    destination_bucket=form.cleaned_data.get("destination_bucket"),
+                    label=form.cleaned_data.get("label", ""),
+                    note=form.cleaned_data.get("note", ""),
+                    actor=request.user,
+                )
+            except ValidationError as exc:
+                _attach_validation_errors(form, exc)
+            else:
+                messages.success(
+                    request,
+                    f"Recurring rule '{rule.name}' updated (applies to future runs only).",
+                )
+                return redirect("recurring_detail", pk=rule.pk)
+    else:
+        initial = _template_or_rule_initial(rule)
+        initial.update(
+            {
+                "frequency": rule.frequency,
+                "monthly_day_rule": rule.monthly_day_rule,
+                "start_date": rule.start_date.isoformat(),
+                "end_date": rule.end_date.isoformat() if rule.end_date else "",
+                "posting_mode": rule.posting_mode,
+                "is_active": rule.is_active,
+            }
+        )
+        form = RecurringRuleForm(initial=initial, include_bucket_pks=include_pks)
+    return render(
+        request,
+        "web/recurring_form.html",
+        {
+            "form": form,
+            "rule": rule,
+            "title": f"Edit rule: {rule.name}",
+            "submit_label": "Save changes",
+        },
+    )
+
+
+@household_login_required
+@require_POST
+def recurring_toggle_active_view(request, pk):
+    rule = get_object_or_404(RecurringRule, pk=pk)
+    if rule.is_active:
+        services.pause_recurring_rule(rule, actor=request.user)
+        messages.success(request, f"Recurring rule '{rule.name}' paused.")
+    else:
+        services.resume_recurring_rule(rule, actor=request.user)
+        messages.success(request, f"Recurring rule '{rule.name}' resumed.")
+    return _safe_redirect(
+        request,
+        request.POST.get("next") or "",
+        "recurring_detail",
+        pk=rule.pk,
+    )
+
+
+@household_login_required
+@require_POST
+def recurring_delete_view(request, pk):
+    rule = get_object_or_404(RecurringRule, pk=pk)
+    name = rule.name
+    services.delete_recurring_rule(rule)
+    messages.success(
+        request,
+        f"Recurring rule '{name}' deleted. Previously posted entries were kept.",
+    )
+    return redirect("recurring_list")
+
+
+@household_login_required
+@require_POST
+def recurring_occurrence_post_view(request, pk, scheduled_date):
+    rule = get_object_or_404(RecurringRule, pk=pk)
+    target_date = _parse_scheduled_date(scheduled_date)
+    try:
+        _, created = services.post_recurring_occurrence(
+            rule,
+            scheduled_date=target_date,
+            trigger=RecurringOccurrence.TRIGGER_MANUAL,
+            actor=request.user,
+        )
+    except ValidationError as exc:
+        messages.error(request, " ".join(exc.messages))
+    else:
+        if created:
+            messages.success(
+                request,
+                f"Posted '{rule.name}' for {target_date.isoformat()}.",
+            )
+        else:
+            messages.info(
+                request,
+                f"'{rule.name}' for {target_date.isoformat()} was already posted.",
+            )
+    return _safe_redirect(
+        request,
+        request.POST.get("next") or "",
+        "recurring_list",
+    )
+
+
+@household_login_required
+@require_POST
+def recurring_occurrence_skip_view(request, pk, scheduled_date):
+    rule = get_object_or_404(RecurringRule, pk=pk)
+    target_date = _parse_scheduled_date(scheduled_date)
+    try:
+        _, created = services.skip_recurring_occurrence(
+            rule,
+            scheduled_date=target_date,
+            actor=request.user,
+        )
+    except ValidationError as exc:
+        messages.error(request, " ".join(exc.messages))
+    else:
+        if created:
+            messages.success(
+                request,
+                f"Skipped '{rule.name}' for {target_date.isoformat()}. Future runs remain scheduled.",
+            )
+        else:
+            messages.info(
+                request,
+                f"'{rule.name}' for {target_date.isoformat()} was already skipped.",
+            )
+    return _safe_redirect(
+        request,
+        request.POST.get("next") or "",
+        "recurring_list",
+    )
+
+
+# --- Display Timezone Settings ---
+
+@household_login_required
+@require_http_methods(["GET", "POST"])
+def settings_view(request):
+    current_tz = services.get_display_timezone()
+    if request.method == "POST":
+        form = DisplayTimezoneForm(request.POST)
+        if form.is_valid():
+            try:
+                services.set_display_timezone(form.cleaned_data["timezone"])
+            except ValidationError as exc:
+                _attach_validation_errors(form, exc)
+            else:
+                messages.success(
+                    request,
+                    f"Display timezone updated to {form.cleaned_data['timezone']}.",
+                )
+                return redirect("settings")
+    else:
+        form = DisplayTimezoneForm(initial={"timezone": current_tz})
+
+    now_utc = timezone.now()
+    return render(
+        request,
+        "web/settings.html",
+        {
+            "form": form,
+            "current_timezone": current_tz,
+            "now_utc": now_utc,
+        },
+    )
