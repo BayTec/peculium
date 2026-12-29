@@ -45,6 +45,41 @@
     </form>
   </div>
 
+  <section class="card card-padded stack-sm" aria-label="Data export and backups">
+    <h2 class="card-title">Data export &amp; backups</h2>
+    <p class="text-sm text-secondary">
+      Export your household ledger anytime for portability, spreadsheet analysis, or archival records. All EUR amounts use exact two-decimal strings and all timestamps are stored and exported in UTC.
+    </p>
+    <div class="export-actions">
+      <a href="{% url 'export_json' %}" class="btn btn-secondary">Download JSON (full export)</a>
+      <a href="{% url 'export_csv' %}?dataset=entries" class="btn btn-secondary">Download entries CSV</a>
+      <a href="{% url 'export_csv' %}?dataset=snapshots" class="btn btn-secondary">Download snapshots CSV</a>
+      <a href="{% url 'export_csv' %}?dataset=bundle" class="btn btn-secondary">Download all CSVs (.zip)</a>
+    </div>
+    <p class="text-xs text-muted">
+      Exports include archived accounts and buckets, transfer links, snapshots, templates, and recurring rules/history. Password hashes and session data are excluded.
+    </p>
+    {% if is_household_admin %}
+    <hr class="section-divider">
+    <div class="stack-sm">
+      <div class="section-header">
+        <h3 class="card-title">Online SQLite backup (admin only)</h3>
+        <span class="badge badge-warning">Sensitive</span>
+      </div>
+      <p class="text-sm text-secondary">
+        Downloads a consistency-safe snapshot using SQLite's online backup API. Because this file includes household user accounts, password hashes, and sessions, store it securely and encrypt off-site copies.
+      </p>
+      <p class="text-xs text-muted">
+        For automated backups and restores on the host, use <code>manage.py backup_db</code> and <code>manage.py restore_db</code>.
+      </p>
+      <form method="post" action="{% url 'backup_download' %}" class="inline-form">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-primary">Download SQLite backup (.sqlite3)</button>
+      </form>
+    </div>
+    {% endif %}
+  </section>
+
   <section class="card card-padded stack-sm" aria-label="App installation">
     <div class="section-header">
       <h2 class="card-title">App &amp; installation (PWA)</h2>

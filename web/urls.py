@@ -114,6 +114,9 @@ urlpatterns = [
     # Insights & Archive
     path("insights/", views.insights_view, name="insights"),
     path("archive/", views.archive_view, name="archive"),
-    # Settings
+    # Settings, Exports & Backups
     path("settings/", views.settings_view, name="settings"),
+    path("settings/backup/download/", views.backup_download_view, name="backup_download"),
+    path("exports/json/", views.export_json_view, name="export_json"),
+    path("exports/csv/", views.export_csv_view, name="export_csv"),
 ]

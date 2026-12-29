@@ -6,15 +6,14 @@ Milestones are numbered starting at **Milestone 1** and map directly to pre-1.0 
 
 All requirements, invariants, and build details are defined in [SPEC.md](SPEC.md).
 
-## Current Status (`0.5.0`)
+## Current Status (`1.0.0`)
 
-Milestone 5 (`0.5.0`) is complete with installable PWA support, mobile/desktop polish, and a thumb-friendly quick-entry flow on top of the `ledger/` domain core, `web/` UI, snapshots/reconciliation, templates, UTC recurring rules, display-timezone UI, insights/trends/search, archive view, and Horreum-style Docker Compose deployment:
-- Local PWA icons (`web/static/icons/icon.svg`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) and standalone non-financial offline fallback page (`web/static/pwa/offline.html`).
-- Public root-scope `GET /manifest.webmanifest` (`application/manifest+json`, `Cache-Control: no-cache`, same-origin `id`/`start_url`/`scope`, shortcuts to `/quick/`, `/quick/?tab=transfer`, and `/quick/?tab=templates`, WhiteNoise-compatible `static()` URLs) and versioned `GET /sw.js` (`Service-Worker-Allowed: /`, `Cache-Control: no-cache`, caching `/static/` assets only — never caching authenticated financial HTML and never queueing offline `POST`s).
-- Deferred `web/static/js/pwa.js` registering `/sw.js`, handling `beforeinstallprompt` / `appinstalled` / standalone status on `/settings/` and mobile drawer, and toggling a live offline notice banner.
-- Read-only `ledger.selectors.recent_external_labels` feeding `<datalist id="recent-labels">` autocomplete suggestions on `/quick/` and external transaction forms.
-- Fast `/quick/` routine booking flow (instant Expense/Income, Transfer with 1-tap bucket swap, and Templates launch tabs, large decimal amount input first, collapsible Date/Note, `Save & add another`, and safe `next` return on template execution).
-- Desktop & phone (`360 px`) polish: active-route `aria-current="page"` navigation states via `web.context_processors.ui_context`, sticky topbar with `+ Quick`, fixed `< 768px` mobile bottom navigation bar with safe-area insets, iOS Safari 16px input anti-zoom rules, `>= 44px` mobile touch targets, compact table padding, and PWA installation status card on `/settings/`.
+**Milestone 6 (`1.0.0`) is complete**, reaching the **`1.0.0`** production release on top of Milestones 1–5 (`ledger/` domain core, `web/` UI, household auth, snapshots/reconciliation, templates, UTC recurring rules, display-timezone UI, insights/trends/search, archive view, installable PWA, mobile/desktop polish, `/quick/` flow, and Horreum-style Docker Compose deployment):
+- Consistency-safe SQLite online backup & restore (`ledger/backups.py`) with `0600` atomic writes, `PRAGMA integrity_check` + core table verification, retention pruning, stale `-wal`/`-shm` cleanup, `manage.py backup_db`, `manage.py restore_db` (with post-restore `audit_invariants`), and admin-only `POST /settings/backup/download/`.
+- Authenticated portable exports (`ledger/exports.py`) at `GET /exports/json/` (`schema_version: 1`) and `GET /exports/csv/?dataset=entries|snapshots|bundle` (`.zip` with all 7 CSV datasets), preserving exact 2-decimal EUR strings, transfer links/counterparties, archived items, templates, recurring rules/occurrences, and UTC ISO-8601 (`Z`) timestamps while excluding secrets and password hashes.
+- **Settings → Data export & backups** UI with export downloads for all household users and admin-only raw SQLite backup download.
+- Expanded `TrustedProxyMiddleware` tests (empty allowlist, IPv4/IPv6 CIDR matching, client-level spoofed-header redirect/host tests) and GitHub Actions CI (`.github/workflows/ci.yml`) running checks, migrations check, full test suite, `audit_invariants`, Docker Compose smoke test, spoofed-header test, and fresh-volume backup/restore rehearsal.
+- Public repository readiness: MIT `LICENSE` (`Copyright (c) 2026 Felix Bay`), `SECURITY.md`, `docs/DEPLOYMENT.md` (reverse proxy, cron backups, host-side encryption, restore runbook, upgrades), updated `README.md`, and backup/SQLite `.gitignore`/`.dockerignore` hardening.
 
 | Milestone | Version | Status | Focus |
 | --- | --- | --- | --- |
@@ -23,7 +22,7 @@ Milestone 5 (`0.5.0`) is complete with installable PWA support, mobile/desktop p
 | **Milestone 3** | `0.3.0` | **Done** | Recurring transactions (external & transfers) & on-demand templates |
 | **Milestone 4** | `0.4.0` | **Done** | Budget insights, spending trends & search/filtering |
 | **Milestone 5** | `0.5.0` | **Done** | Installable PWA & mobile polish |
-| **Milestone 6** | `0.6.0` | **Next** | Backups, exports, CI & public repo prep |
+| **Milestone 6** | `1.0.0` | **Done** | Backups, exports, CI & public repo prep |
 
 ---
 
@@ -77,7 +76,7 @@ Milestone 5 (`0.5.0`) is complete with installable PWA support, mobile/desktop p
 - Same-origin manifest, scoped `start_url`, local `192`/`512`/maskable icons, and versioned service worker (static asset caching only — no cached authenticated financial HTML and no silent offline POST queue).
 - Desktop and phone (`360 px`) polish, quick mobile entry flow, and browser installability verification over HTTPS (and localhost in dev).
 
-## Milestone 6 (`0.6.0`) — Backups, Exports, CI & Public Repo Prep
+## Milestone 6 (`1.0.0`) — Backups, Exports, CI & Public Repo Prep
 
 *Goal: Production-ready self-hosting, data portability, automated checks, and public GitHub readiness.*
 
@@ -107,7 +106,7 @@ Run this checklist at the close of every milestone conversation:
 
 ## Major Release Planning (`1.0.0`)
 
-Triggered explicitly by the user with a *milestones-to-next-major* plan once the `0.x` milestones are complete.
+Completing Milestone 6 promoted Peculium directly to **`1.0.0`** (user-approved release milestone). Future major bumps (`2.0.0`, …) will be decided explicitly by the user via a dedicated *milestones-to-next-major* plan.
 
 ## Unscheduled / Future Backlog
 

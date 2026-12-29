@@ -1,0 +1,227 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Checks, tests & backup round-trip
+    runs-on: ubuntu-latest
+    container: python:3.15.3-slim
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Peculium
+        run: pip install --no-cache-dir -e .
+
+      - name: Django system check
+        run: python manage.py check
+
+      - name: Check migrations are up to date
+        run: python manage.py makemigrations --check --dry-run
+
+      - name: Run test suite
+        run: python manage.py test -v 2
+
+      - name: Audit invariants & CLI backup/restore round-trip
+        env:
+          SECRET_KEY: ci-only-secret-key
+          PECULIUM_DATA_DIR: /tmp/peculium-ci
+        run: |
+          mkdir -p /tmp/peculium-ci
+          python manage.py migrate --noinput
+          python manage.py audit_invariants
+          python manage.py backup_db --output /tmp/peculium-ci/ci-backup.sqlite3
+          python manage.py restore_db /tmp/peculium-ci/ci-backup.sqlite3 --force --no-pre-backup
+          python manage.py audit_invariants
+
+  docker-smoke:
+    name: Docker Compose smoke & restore rehearsal
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Write smoke .env
+        run: |
+          cat > .env <<'EOF'
+          PECULIUM_PORT=8000
+          DEBUG=false
+          ALLOWED_HOSTS=localhost,127.0.0.1,budget.example.com
+          CSRF_TRUSTED_ORIGINS=http://localhost:8000,https://budget.example.com
+          USE_X_FORWARDED_HOST=true
+          TRUSTED_PROXY_IPS=127.0.0.1/32
+          SECURE_COOKIES=false
+          RECURRING_SCHEDULER_ENABLED=true
+          RECURRING_SCHEDULER_INTERVAL_SECONDS=300
+          EOF
+
+      - name: Build and start container
+        run: docker compose up -d --build
+
+      - name: Wait for healthy container
+        run: |
+          for i in $(seq 1 30); do
+            status=$(docker inspect --format='{{.State.Health.Status}}' peculium 2>/dev/null || echo "starting")
+            echo "Attempt $i: $status"
+            if [ "$status" = "healthy" ]; then
+              break
+            fi
+            sleep 2
+          done
+          test "$(docker inspect --format='{{.State.Health.Status}}' peculium)" = "healthy"
+
+      - name: Smoke test setup, CRUD, exports, and spoofed proxy headers
+        run: |
+          python3 - <<'PY'
+          import http.cookiejar
+          import io
+          import json
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          import zipfile
+
+          base = "http://127.0.0.1:8000"
+          jar = http.cookiejar.CookieJar()
+          opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+
+          def get(path, headers=None):
+              req = urllib.request.Request(base + path, headers=headers or {})
+              return opener.open(req, timeout=10)
+
+          def csrf():
+              for c in jar:
+                  if c.name == "csrftoken":
+                      return c.value
+              raise RuntimeError("Missing csrftoken cookie")
+
+          def post(path, data, headers=None):
+              hdrs = {"Referer": base + path, "X-CSRFToken": csrf()}
+              if headers:
+                  hdrs.update(headers)
+              encoded = urllib.parse.urlencode(data).encode("utf-8")
+              req = urllib.request.Request(base + path, data=encoded, headers=hdrs, method="POST")
+              return opener.open(req, timeout=10)
+
+          # Healthcheck
+          health = json.loads(get("/health/").read().decode("utf-8"))
+          assert health == {"status": "ok"}, health
+
+          # Spoofed X-Forwarded-Host from untrusted Docker bridge must be stripped (not rejected as evil.example)
+          spoof_res = get("/health/", headers={"X-Forwarded-Host": "evil.example", "X-Forwarded-Proto": "https"})
+          assert spoof_res.status == 200
+
+          # First-run setup
+          get("/setup/")
+          post("/setup/", {
+              "csrfmiddlewaretoken": csrf(),
+              "username": "smokeadmin",
+              "password1": "SmokeTest!2026#Strong",
+              "password2": "SmokeTest!2026#Strong",
+          })
+
+          # Create account, bucket, and transaction
+          post("/accounts/new/", {"csrfmiddlewaretoken": csrf(), "name": "Smoke Checking"})
+          post("/buckets/new/", {"csrfmiddlewaretoken": csrf(), "bank_account": "1", "name": "Groceries"})
+          post("/transactions/new/", {
+              "csrfmiddlewaretoken": csrf(),
+              "bucket": "1",
+              "direction": "income",
+              "amount": "123.45",
+              "label": "Initial Deposit",
+              "date": "2026-12-29",
+              "note": "CI smoke",
+          })
+
+          # Verify JSON export & CSV zip bundle
+          export_data = json.loads(get("/exports/json/").read().decode("utf-8"))
+          assert export_data["summary"]["system_total_eur"] == "123.45", export_data["summary"]
+          assert export_data["currency"] == "EUR"
+          assert export_data["schema_version"] == 1
+
+          bundle_bytes = get("/exports/csv/?dataset=bundle").read()
+          with zipfile.ZipFile(io.BytesIO(bundle_bytes), "r") as zf:
+              assert "entries.csv" in zf.namelist()
+              assert "123.45" in zf.read("entries.csv").decode("utf-8")
+          print("SMOKE_OK")
+          PY
+
+      - name: Backup, wipe volume, restore into fresh volume, and verify persistence
+        run: |
+          docker compose exec -T peculium python manage.py backup_db --output /data/backups/smoke.sqlite3
+          docker compose exec -T peculium python manage.py audit_invariants
+          docker cp peculium:/data/backups/smoke.sqlite3 /tmp/smoke.sqlite3
+
+          # Restart persistence check
+          docker compose restart
+          for i in $(seq 1 30); do
+            if [ "$(docker inspect --format='{{.State.Health.Status}}' peculium 2>/dev/null || echo starting)" = "healthy" ]; then
+              break
+            fi
+            sleep 2
+          done
+          test "$(docker inspect --format='{{.State.Health.Status}}' peculium)" = "healthy"
+
+          # Fresh-volume restore rehearsal
+          docker compose down -v
+          docker compose up -d
+          for i in $(seq 1 30); do
+            if [ "$(docker inspect --format='{{.State.Health.Status}}' peculium 2>/dev/null || echo starting)" = "healthy" ]; then
+              break
+            fi
+            sleep 2
+          done
+          test "$(docker inspect --format='{{.State.Health.Status}}' peculium)" = "healthy"
+
+          docker exec -i peculium sh -c 'umask 077 && cat > /tmp/smoke.sqlite3' < /tmp/smoke.sqlite3
+          docker compose exec -T peculium python manage.py restore_db /tmp/smoke.sqlite3 --force --no-pre-backup
+          docker compose exec -T peculium rm -f /tmp/smoke.sqlite3
+          docker compose restart
+          for i in $(seq 1 30); do
+            if [ "$(docker inspect --format='{{.State.Health.Status}}' peculium 2>/dev/null || echo starting)" = "healthy" ]; then
+              break
+            fi
+            sleep 2
+          done
+          test "$(docker inspect --format='{{.State.Health.Status}}' peculium)" = "healthy"
+          docker compose exec -T peculium python manage.py audit_invariants
+
+          python3 - <<'PY'
+          import http.cookiejar
+          import json
+          import urllib.parse
+          import urllib.request
+
+          base = "http://127.0.0.1:8000"
+          jar = http.cookiejar.CookieJar()
+          opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+          opener.open(base + "/login/", timeout=10)
+          csrf = next(c.value for c in jar if c.name == "csrftoken")
+          data = urllib.parse.urlencode({
+              "csrfmiddlewaretoken": csrf,
+              "username": "smokeadmin",
+              "password": "SmokeTest!2026#Strong",
+          }).encode("utf-8")
+          req = urllib.request.Request(
+              base + "/login/",
+              data=data,
+              headers={"Referer": base + "/login/", "X-CSRFToken": csrf},
+              method="POST",
+          )
+          opener.open(req, timeout=10)
+          export_data = json.loads(opener.open(base + "/exports/json/", timeout=10).read().decode("utf-8"))
+          assert export_data["summary"]["system_total_eur"] == "123.45", export_data["summary"]
+          print("RESTORE_SMOKE_OK")
+          PY
+
+      - name: Cleanup
+        if: always()
+        run: |
+          docker compose down -v || true
+          rm -f .env /tmp/smoke.sqlite3

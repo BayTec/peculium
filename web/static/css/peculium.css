@@ -2139,6 +2139,18 @@ input[type="checkbox"] {
   }
 }
 
+.export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.section-divider {
+  border: 0;
+  border-top: 1px solid var(--border-color);
+  margin: 0.5rem 0;
+}
+
 @media (min-width: 960px) {
   .reconcile-form-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));

@@ -1,6 +1,6 @@
 # Peculium Specification
 
-Status: **pre-alpha (`0.5.0`)**. Milestone 5 (`0.5.0`) is complete with installable PWA support (manifest, local icons, versioned static-only service worker, offline notice), mobile/desktop polish, active navigation, and the `/quick/` routine booking flow on top of the `ledger/` domain core, `web/` UI, snapshots/reconciliation, templates, UTC recurring rules, display-timezone UI, insights/trends/search, archive view, and Horreum-style Docker Compose deployment. **Milestone 6 (`0.6.0`)** is next. See [ROADMAP.md](ROADMAP.md) for sequencing, versioning, and the end-of-milestone checklist.
+Status: **`1.0.0` (Milestone 6 complete)**. All v1 milestones are implemented and verified: the `ledger/` domain core (including insights, trends, transfer-deduplicated search, recent label suggestions, consistency-safe SQLite online backup/restore, and JSON/CSV/ZIP exports), `web/` UI, household auth, snapshots/reconciliation, templates, UTC recurring rules, display-timezone UI, archive view, installable PWA, mobile/desktop polish, Horreum-style Docker Compose deployment, GitHub Actions CI, and public repo documentation. See [ROADMAP.md](ROADMAP.md) for release history and unscheduled backlog.
 
 ## 1. Household, Accounts & Buckets
 
@@ -100,13 +100,26 @@ Status: **pre-alpha (`0.5.0`)**. Milestone 5 (`0.5.0`) is complete with installa
   - No secrets, real databases, backups, or financial payloads in git, images, or logs.
 - **UI & PWA (`0.5.0`):** Desktop-first, usable down to `360 px` phone width, with a sticky topbar, active-route highlighting, mobile bottom navigation bar (`< 768px`), and fast `/quick/` routine booking flow (Expense/Income, Transfer with bucket swap, and Templates launch). Installable PWA served from root scope: `/manifest.webmanifest` (`id`/`start_url`/`scope: "/"`, `display: "standalone"`, local `192`/`512`/maskable PNGs + `apple-touch-icon.png` + `icon.svg`, shortcuts), versioned `/sw.js` (`Service-Worker-Allowed: /`, `Cache-Control: no-cache`, static `/static/` assets only — authenticated financial HTML is never cached and non-`GET` mutations are never queued offline), static `pwa/offline.html` fallback, and `web/static/js/pwa.js` install/offline UI hooks.
 
-## 10. Known SQLite & ORM Boundaries
+## 10. Backups & Data Exports (`1.0.0`)
+
+- **Consistency-safe SQLite online backups (`ledger/backups.py`):**
+  - Uses SQLite's Online Backup API (`sqlite3.Connection.backup()`) so live WAL-mode databases are backed up safely without stopping Gunicorn or tearing `-wal`/`-shm` sidecars.
+  - Writes atomically via temp file + `os.replace()` with `0600` permissions, validates with `PRAGMA integrity_check` and required core table checks, and supports retention pruning (`--retain N`).
+  - CLI commands: `python manage.py backup_db` and `python manage.py restore_db` (with `--force` overwrite guard, pre-restore safety backup, stale `-wal`/`-shm` cleanup, and automatic post-restore `audit_invariants`).
+  - Web download: `POST /settings/backup/download/` (`@household_admin_required`, CSRF-protected, `Cache-Control: no-store`, temporary file cleaned up on stream completion). Restricted to admins because raw SQLite files include user password hashes and sessions.
+  - Off-site encryption is handled on the host (`age`, `gpg`, or `restic`); see [DEPLOYMENT.md](DEPLOYMENT.md).
+- **Portable authenticated exports (`ledger/exports.py`):**
+  - `GET /exports/json/` (`schema_version: 1`, `Cache-Control: no-store`): full household snapshot covering accounts, buckets, entries (preserving `transfer_group` links), snapshots, templates (including variable-amount templates), recurring rules, recurring occurrences, and `system_total`.
+  - `GET /exports/csv/?dataset=entries|snapshots|bundle` (`Cache-Control: no-store`): UTF-8 CSVs for entries (with transfer counterparty columns), snapshots, or a stdlib `.zip` bundle containing all seven CSV datasets (`accounts`, `buckets`, `entries`, `snapshots`, `templates`, `recurring_rules`, `recurring_occurrences`).
+  - All monetary values are serialized as exact 2-decimal EUR strings (never floats); all timestamps are ISO-8601 UTC (`Z`) regardless of display timezone. Archived accounts and buckets are included. Password hashes, emails, sessions, and secret keys are excluded.
+
+## 11. Known SQLite & ORM Boundaries
 
 - **Transfer-group integrity:** Balanced two-leg completeness is enforced by services and detected by `audit_invariants`, not purely by SQLite constraints. Direct ORM writes can bypass group-level rules.
 - **SQLite numeric rounding:** Direct ORM writes to SQLite can round values like `Decimal("1.001")` to `1.00`; service and form validation is authoritative.
 - **Single writer:** SQLite runs with one writer/replica in deployment. Do not rely on `select_for_update()` for row locking in SQLite.
 
-## 11. Unscheduled Backlog & Open Questions
+## 12. Unscheduled Backlog & Open Questions
 
 **Unscheduled / Post-v1:**
 - Per-user account and bucket permissions / visibility rules (private vs. shared accounts, read-only members).
@@ -115,7 +128,9 @@ Status: **pre-alpha (`0.5.0`)**. Milestone 5 (`0.5.0`) is complete with installa
 - Read-only offline PWA mode (if later approved: no cached authenticated financial HTML by default, no silent offline POST queue).
 - Optional bucket target amounts / monthly budget caps.
 
+**Resolved in `1.0.0`:**
+1. License: **MIT License** (`Copyright (c) 2026 Felix Bay`).
+2. Backups & exports: SQLite online backup API (`backup_db`/`restore_db` + admin-only web download), host-side encryption documented (`age`/`gpg`/`restic`), and authenticated JSON/CSV/ZIP exports with exact 2-decimal EUR strings and UTC instants.
+
 **Open questions:**
-1. License choice and public-release timing.
-2. Backup schedule, retention, encryption, and final export format details.
-3. Post-v1 offline-caching policy (non-blocking).
+1. Post-v1 offline-caching policy (non-blocking).

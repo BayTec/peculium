@@ -1,6 +1,6 @@
 # AGENTS.md — Peculium contributor guide
 
-Peculium is pre-alpha at **Milestone 5 (`0.5.0`)**: the `ledger/` domain core (including insights, trends, transfer-deduplicated search, and recent label suggestions), `web/` UI, household auth, actual bank balance snapshots/reconciliation, on-demand templates, UTC recurring rules with background scheduler, display-timezone UI, server-rendered inline SVG charts, archive view, installable PWA (manifest, local icons, versioned static-only service worker, offline notice), mobile/desktop polish with `/quick/` routine booking flow, and Horreum-style Docker Compose deployment are implemented and verified against [docs/SPEC.md](docs/SPEC.md). **Milestone 6 (`0.6.0`)** builds forward with backups, exports, CI & public repo prep. Read [docs/SPEC.md](docs/SPEC.md) and [docs/ROADMAP.md](docs/ROADMAP.md) before changing scope or architecture.
+Peculium is at **`1.0.0` (Milestone 6 complete)**: the `ledger/` domain core (including insights, trends, transfer-deduplicated search, recent label suggestions, consistency-safe SQLite online backup/restore, and JSON/CSV/ZIP exports), `web/` UI, household auth, actual bank balance snapshots/reconciliation, on-demand templates, UTC recurring rules with background scheduler, display-timezone UI, server-rendered inline SVG charts, archive view, installable PWA (manifest, local icons, versioned static-only service worker, offline notice), mobile/desktop polish with `/quick/` routine booking flow, Horreum-style Docker Compose deployment, GitHub Actions CI, and public repo docs (`LICENSE`, `SECURITY.md`, `docs/DEPLOYMENT.md`) are implemented and verified against [docs/SPEC.md](docs/SPEC.md). Read [docs/SPEC.md](docs/SPEC.md) and [docs/ROADMAP.md](docs/ROADMAP.md) before changing scope or architecture.
 
 ## Verification commands
 
@@ -11,7 +11,7 @@ Peculium is pre-alpha at **Milestone 5 (`0.5.0`)**: the `ledger/` domain core (i
 .venv/bin/python manage.py audit_invariants  # requires a migrated database
 ```
 
-Local setup matches Horreum: `python3 -m venv .venv && .venv/bin/pip install -e . && .venv/bin/python manage.py migrate` (standard `pyproject.toml`, no lockfile required). No linter, typechecker, browser-test, or CI config exists yet—do not claim unrun checks passed.
+Local setup matches Horreum: `python3 -m venv .venv && .venv/bin/pip install -e . && .venv/bin/python manage.py migrate` (standard `pyproject.toml`, no lockfile required). GitHub Actions CI (`.github/workflows/ci.yml`) runs Django checks, migration checks, tests, `audit_invariants`, CLI backup/restore round-trip, and Docker Compose smoke tests. No linter, typechecker, or browser-test config exists yet—do not claim unrun checks passed.
 
 ## Architecture & build boundaries
 

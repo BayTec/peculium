@@ -1,9 +1,12 @@
 import hashlib
 import json
-from datetime import date as date_type
+import shutil
+import tempfile
+from datetime import date as date_type, datetime, timezone as datetime_timezone
 from decimal import Decimal
 from functools import wraps
 from importlib import metadata as importlib_metadata
+from pathlib import Path
 from urllib.parse import urlencode
 
 from django.contrib import messages
@@ -13,7 +16,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Q
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.templatetags.static import static
 from django.urls import reverse
@@ -21,7 +24,7 @@ from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods, require_POST
 
-from ledger import insights, selectors, services
+from ledger import backups, exports, insights, selectors, services
 from ledger.models import (
     ActualBankBalanceSnapshot,
     BankAccount,
@@ -1521,8 +1524,92 @@ def settings_view(request):
             "form": form,
             "current_timezone": current_tz,
             "now_utc": now_utc,
+            "is_household_admin": _is_household_admin(request.user),
         },
     )
+
+
+# --- Data Exports & Backups ---
+
+def _export_utc_stamp():
+    return datetime.now(datetime_timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+@household_login_required
+@require_http_methods(["GET"])
+def export_json_view(request):
+    stamp = _export_utc_stamp()
+    payload_bytes = exports.export_ledger_json_bytes()
+    response = HttpResponse(
+        payload_bytes,
+        content_type="application/json; charset=utf-8",
+    )
+    response["Content-Disposition"] = (
+        f'attachment; filename="peculium-export-{stamp}.json"'
+    )
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@household_login_required
+@require_http_methods(["GET"])
+def export_csv_view(request):
+    stamp = _export_utc_stamp()
+    dataset = (request.GET.get("dataset") or "entries").strip().lower()
+    if dataset == "entries":
+        content = exports.export_entries_csv().encode("utf-8")
+        content_type = "text/csv; charset=utf-8"
+        filename = f"peculium-entries-{stamp}.csv"
+    elif dataset == "snapshots":
+        content = exports.export_snapshots_csv().encode("utf-8")
+        content_type = "text/csv; charset=utf-8"
+        filename = f"peculium-snapshots-{stamp}.csv"
+    elif dataset == "bundle":
+        content = exports.export_csv_bundle_zip()
+        content_type = "application/zip"
+        filename = f"peculium-csv-bundle-{stamp}.zip"
+    else:
+        return HttpResponse(
+            "Invalid export dataset.",
+            status=400,
+            content_type="text/plain; charset=utf-8",
+        )
+    response = HttpResponse(content, content_type=content_type)
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@household_admin_required
+@require_POST
+def backup_download_view(request):
+    stamp = _export_utc_stamp()
+    filename = f"peculium-backup-{stamp}.sqlite3"
+    tmpdir = tempfile.mkdtemp(prefix="peculium-web-backup-")
+    backup_path = Path(tmpdir) / filename
+    try:
+        result = backups.create_sqlite_backup(output_path=backup_path, verify=True)
+    except backups.BackupError as exc:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        messages.error(request, str(exc))
+        return redirect("settings")
+
+    def _stream_and_cleanup():
+        try:
+            with open(result["path"], "rb") as handle:
+                while chunk := handle.read(65536):
+                    yield chunk
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+    response = StreamingHttpResponse(
+        _stream_and_cleanup(),
+        content_type="application/vnd.sqlite3",
+    )
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    response["Content-Length"] = str(result["size_bytes"])
+    response["Cache-Control"] = "no-store"
+    return response
 
 
 # --- Budget Insights, Trends, Search & Archive ---
@@ -1778,14 +1865,14 @@ def archive_view(request):
 
 # --- PWA Manifest, Service Worker & Quick Entry ---
 
-_PWA_SW_REVISION = "m5-r1"
+_PWA_SW_REVISION = "v1-0-0"
 
 
 def _pwa_version():
     try:
         return importlib_metadata.version("peculium")
     except importlib_metadata.PackageNotFoundError:
-        return "0.5.0"
+        return "1.0.0"
 
 
 def _pwa_static_urls():

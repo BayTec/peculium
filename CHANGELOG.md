@@ -2,6 +2,25 @@
 
 All notable changes to Peculium are documented in this file.
 
+## [1.0.0] - 2026-12-29
+
+Milestone 6: Backups, Exports, CI & Public Repo Prep — **First stable v1 release**.
+
+### Added
+- Consistency-safe SQLite online backup and restore module (`ledger/backups.py`) using `sqlite3.Connection.backup()`, atomic `0600` temp-file replacement, `PRAGMA integrity_check` and core table checks, retention pruning (`--retain`), pre-restore safety backups, and stale `-wal`/`-shm` sidecar cleanup.
+- Management commands `python manage.py backup_db` and `python manage.py restore_db` (with `--force` overwrite guard and automatic post-restore `audit_invariants`).
+- Read-only portable exports module (`ledger/exports.py`) preserving exact 2-decimal EUR strings (zero floats), transfer links/counterparties, archived accounts/buckets, snapshots, templates (including variable-amount templates), recurring rules/occurrences, and ISO-8601 UTC (`Z`) timestamps while excluding password hashes, emails, sessions, and secret keys.
+- Authenticated export routes (`GET /exports/json/`, `GET /exports/csv/?dataset=entries|snapshots|bundle` `.zip`) with `Cache-Control: no-store`, and admin-only CSRF-protected `POST /settings/backup/download/` streaming a verified SQLite backup with guaranteed temp-file cleanup.
+- **Data export & backups** section in `web/templates/web/settings.html` (with minimal `.export-actions` and `.section-divider` styles in `web/static/css/peculium.css`).
+- GitHub Actions CI workflow (`.github/workflows/ci.yml`) running `check`, `makemigrations --check --dry-run`, full test suite, `audit_invariants`, CLI backup/restore round-trip, and Docker Compose smoke + spoofed-header + fresh-volume restore tests.
+- Public repository documentation: MIT `LICENSE` (`Copyright (c) 2026 Felix Bay`), `SECURITY.md`, and `docs/DEPLOYMENT.md` (reverse proxy examples for Caddy/Nginx/Traefik, scheduled backups, host-side encryption with `age`/`gpg`/`restic`, fresh-volume restore runbook, and upgrade steps).
+- Tests in `ledger/tests/test_backups.py`, `ledger/tests/test_exports.py`, `web/tests/test_exports_and_backups.py`, and expanded `TrustedProxyMiddleware` tests (empty allowlist, IPv4/IPv6 CIDR, client-level spoofed-header tests) in `web/tests/test_security_and_health.py`.
+
+### Changed
+- Bumped package version to `1.0.0` in `pyproject.toml`, updated `_PWA_SW_REVISION` (`v1-0-0`) and `_pwa_version()` fallback in `web/views.py`.
+- Updated `README.md`, `docs/SPEC.md`, `docs/ROADMAP.md`, and `AGENTS.md` to reflect `1.0.0`.
+- Hardened `.gitignore` and `.dockerignore` to exclude `*.sqlite3`, `*.sqlite3-wal`, `*.sqlite3-shm`, and `backups/`.
+
 ## [0.5.0] - 2026-12-29
 
 Milestone 5: Installable PWA & Mobile Polish.
