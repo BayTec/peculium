@@ -1,6 +1,6 @@
 # Peculium Specification
 
-Status: **pre-alpha (`0.3.0`)**. Milestone 3 (`0.3.0`) is complete with on-demand templates, UTC recurring rules (external and internal transfers), idempotent manual/automatic posting, a background UTC scheduler loop, and a display-timezone settings UI on top of the `ledger/` domain core, `web/` UI, snapshots/reconciliation, and Horreum-style Docker Compose deployment. **Milestone 4 (`0.4.0`)** is next. See [ROADMAP.md](ROADMAP.md) for sequencing, versioning, and the end-of-milestone checklist.
+Status: **pre-alpha (`0.4.0`)**. Milestone 4 (`0.4.0`) is complete with budget insights, spending/balance trends, server-rendered inline SVG charts, composable transaction search/filtering, and archive views on top of the `ledger/` domain core, `web/` UI, snapshots/reconciliation, templates, UTC recurring rules, display-timezone UI, and Horreum-style Docker Compose deployment. **Milestone 5 (`0.5.0`)** is next. See [ROADMAP.md](ROADMAP.md) for sequencing, versioning, and the end-of-milestone checklist.
 
 ## 1. Household, Accounts & Buckets
 

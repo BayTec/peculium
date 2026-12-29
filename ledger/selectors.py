@@ -3,7 +3,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
-from django.db.models import Q, Sum
+from django.db.models import Count, Q, Sum
 
 from ledger import recurrence
 from ledger.models import (
@@ -776,4 +776,152 @@ def recurring_rule_detail(rule, *, as_of_date=None):
         "archived_warnings": _archived_target_warnings(rule),
         "history": history,
         "is_completed": rule.next_run_date is None and rule.end_date is not None,
+    }
+
+
+def archive_read_model(*, currency="EUR"):
+    currency = validate_currency(currency)
+
+    accounts = list(
+        BankAccount.objects.filter(currency=currency, archived=True).order_by("name", "pk")
+    )
+    archived_bucket_objs = list(
+        Bucket.objects.filter(bank_account__currency=currency, archived=True)
+        .select_related("bank_account")
+        .order_by("bank_account__name", "name", "pk")
+    )
+
+    referenced_bucket_ids = set()
+    for row in TransactionTemplate.objects.values_list(
+        "bucket_id", "source_bucket_id", "destination_bucket_id"
+    ):
+        referenced_bucket_ids.update(pk for pk in row if pk is not None)
+    for row in RecurringRule.objects.values_list(
+        "bucket_id", "source_bucket_id", "destination_bucket_id"
+    ):
+        referenced_bucket_ids.update(pk for pk in row if pk is not None)
+
+    account_ids = [a.pk for a in accounts]
+    account_totals = {}
+    account_entry_counts = {}
+    account_bucket_counts = {}
+    account_referenced_ids = set()
+    latest_snapshot_by_account = {}
+    accounts_with_snapshots = set()
+
+    if account_ids:
+        for row in (
+            LedgerEntry.objects.filter(
+                bucket__bank_account_id__in=account_ids,
+                bucket__bank_account__currency=currency,
+            )
+            .values("bucket__bank_account_id")
+            .annotate(total=Sum("amount"), count=Count("id"))
+        ):
+            aid = row["bucket__bank_account_id"]
+            account_totals[aid] = _decimal_total(row["total"])
+            account_entry_counts[aid] = row["count"]
+
+        for row in (
+            Bucket.objects.filter(bank_account_id__in=account_ids)
+            .values("bank_account_id")
+            .annotate(count=Count("id"))
+        ):
+            account_bucket_counts[row["bank_account_id"]] = row["count"]
+
+        if referenced_bucket_ids:
+            account_referenced_ids = set(
+                Bucket.objects.filter(
+                    bank_account_id__in=account_ids,
+                    pk__in=referenced_bucket_ids,
+                ).values_list("bank_account_id", flat=True)
+            )
+
+        for snap in (
+            ActualBankBalanceSnapshot.objects.filter(
+                bank_account_id__in=account_ids,
+                bank_account__currency=currency,
+            )
+            .select_related("created_by")
+            .order_by("-taken_at", "-pk")
+        ):
+            latest_snapshot_by_account.setdefault(snap.bank_account_id, snap)
+        accounts_with_snapshots = set(latest_snapshot_by_account.keys())
+
+    archived_accounts = []
+    for account in accounts:
+        calculated = account_totals.get(account.pk, Decimal("0.00"))
+        entry_count = account_entry_counts.get(account.pk, 0)
+        latest_snapshot = latest_snapshot_by_account.get(account.pk)
+        actual_balance = (
+            latest_snapshot.actual_balance if latest_snapshot is not None else None
+        )
+        gap = actual_balance - calculated if actual_balance is not None else None
+        warnings = []
+        if calculated < 0:
+            warnings.append("Overdraft: account calculated balance is negative.")
+        archived_accounts.append(
+            {
+                "account": account,
+                "id": account.pk,
+                "name": account.name,
+                "calculated_balance": calculated,
+                "latest_snapshot": latest_snapshot,
+                "actual_balance": actual_balance,
+                "gap": gap,
+                "bucket_count": account_bucket_counts.get(account.pk, 0),
+                "entry_count": entry_count,
+                "warnings": warnings,
+                "can_delete": (
+                    entry_count == 0
+                    and account.pk not in accounts_with_snapshots
+                    and account.pk not in account_referenced_ids
+                ),
+            }
+        )
+
+    bucket_ids = [b.pk for b in archived_bucket_objs]
+    bucket_totals = {}
+    bucket_entry_counts = {}
+    if bucket_ids:
+        for row in (
+            LedgerEntry.objects.filter(
+                bucket_id__in=bucket_ids,
+                bucket__bank_account__currency=currency,
+            )
+            .values("bucket_id")
+            .annotate(total=Sum("amount"), count=Count("id"))
+        ):
+            bid = row["bucket_id"]
+            bucket_totals[bid] = _decimal_total(row["total"])
+            bucket_entry_counts[bid] = row["count"]
+
+    archived_buckets = []
+    for bucket in archived_bucket_objs:
+        balance = bucket_totals.get(bucket.pk, Decimal("0.00"))
+        entry_count = bucket_entry_counts.get(bucket.pk, 0)
+        warnings = []
+        if balance < 0:
+            warnings.append("Overspending: bucket balance is negative.")
+        archived_buckets.append(
+            {
+                "bucket": bucket,
+                "id": bucket.pk,
+                "name": bucket.name,
+                "account": bucket.bank_account,
+                "account_archived": bucket.bank_account.archived,
+                "balance": balance,
+                "entry_count": entry_count,
+                "warnings": warnings,
+                "can_delete": (
+                    entry_count == 0 and bucket.pk not in referenced_bucket_ids
+                ),
+            }
+        )
+
+    return {
+        "currency": currency,
+        "archived_accounts": archived_accounts,
+        "archived_buckets": archived_buckets,
+        "total_archived_count": len(archived_accounts) + len(archived_buckets),
     }

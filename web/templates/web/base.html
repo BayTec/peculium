@@ -19,12 +19,15 @@
         </a>
         <nav class="nav-links" aria-label="Main navigation">
           <a href="{% url 'dashboard' %}" class="nav-link">Dashboard</a>
+          <a href="{% url 'insights' %}" class="nav-link">Insights</a>
+          <a href="{% url 'transaction_search' %}" class="nav-link">History</a>
           <a href="{% url 'transaction_create' %}" class="nav-link">New transaction</a>
           <a href="{% url 'transfer_create' %}" class="nav-link">New transfer</a>
           <a href="{% url 'template_list' %}" class="nav-link">Templates</a>
           <a href="{% url 'recurring_list' %}" class="nav-link">
             Recurring{% if due_manual_count %} <span class="badge badge-warning badge-sm">{{ due_manual_count }}</span>{% endif %}
           </a>
+          <a href="{% url 'archive' %}" class="nav-link">Archive</a>
           <a href="{% url 'settings' %}" class="nav-link">Settings</a>
           {% if user.is_staff or user.is_superuser %}
           <a href="{% url 'household_users' %}" class="nav-link">Household</a>
@@ -52,12 +55,15 @@
 
     <nav x-show="open" x-cloak x-transition class="mobile-nav" aria-label="Mobile navigation">
       <a href="{% url 'dashboard' %}" class="mobile-nav-link">Dashboard</a>
+      <a href="{% url 'insights' %}" class="mobile-nav-link">Insights</a>
+      <a href="{% url 'transaction_search' %}" class="mobile-nav-link">History</a>
       <a href="{% url 'transaction_create' %}" class="mobile-nav-link">New transaction</a>
       <a href="{% url 'transfer_create' %}" class="mobile-nav-link">New transfer</a>
       <a href="{% url 'template_list' %}" class="mobile-nav-link">Templates</a>
       <a href="{% url 'recurring_list' %}" class="mobile-nav-link">
         Recurring{% if due_manual_count %} <span class="badge badge-warning badge-sm">{{ due_manual_count }}</span>{% endif %}
       </a>
+      <a href="{% url 'archive' %}" class="mobile-nav-link">Archive</a>
       <a href="{% url 'settings' %}" class="mobile-nav-link">Settings</a>
       {% if user.is_staff or user.is_superuser %}
       <a href="{% url 'household_users' %}" class="mobile-nav-link">Household users</a>

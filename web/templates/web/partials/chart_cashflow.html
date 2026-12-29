@@ -1,0 +1,33 @@
+<div class="chart-wrap">
+  <svg viewBox="{{ chart.view_box }}" role="img" aria-label="Monthly external income and spending bar chart" class="chart-svg">
+    {% for tick in chart.y_ticks %}
+    <line x1="{{ chart.plot_left }}" y1="{{ tick.y }}" x2="{{ chart.plot_right }}" y2="{{ tick.y }}" class="chart-grid-line" />
+    <text x="{{ chart.plot_left }}" y="{{ tick.y }}" dx="-8" dy="4" text-anchor="end" class="chart-axis-text">{{ tick.label }}</text>
+    {% endfor %}
+
+    <line x1="{{ chart.plot_left }}" y1="{{ chart.baseline_y }}" x2="{{ chart.plot_right }}" y2="{{ chart.baseline_y }}" class="chart-baseline" />
+
+    {% for group in chart.groups %}
+      {% if group.income_bar.height != "0.0" %}
+      <rect x="{{ group.income_bar.x }}" y="{{ group.income_bar.y }}" width="{{ group.income_bar.width }}" height="{{ group.income_bar.height }}" rx="2" class="chart-bar-income">
+        <title>{{ group.full_label }} — Income: {{ group.income_bar.formatted }}</title>
+      </rect>
+      {% endif %}
+      {% if group.spending_bar.height != "0.0" %}
+      <rect x="{{ group.spending_bar.x }}" y="{{ group.spending_bar.y }}" width="{{ group.spending_bar.width }}" height="{{ group.spending_bar.height }}" rx="2" class="chart-bar-spending">
+        <title>{{ group.full_label }} — Spending: {{ group.spending_bar.formatted }}</title>
+      </rect>
+      {% endif %}
+      {% if group.show_label %}
+      <text x="{{ group.label_x }}" y="{{ chart.label_y }}" text-anchor="middle" class="chart-axis-text">{{ group.label }}</text>
+      {% endif %}
+    {% endfor %}
+  </svg>
+  <div class="chart-legend" aria-hidden="true">
+    <span class="chart-legend-item"><span class="chart-swatch chart-swatch-income"></span>External income</span>
+    <span class="chart-legend-item"><span class="chart-swatch chart-swatch-spending"></span>External spending</span>
+  </div>
+  {% if not chart.has_data %}
+  <p class="chart-empty-note">No external transactions recorded in this window.</p>
+  {% endif %}
+</div>

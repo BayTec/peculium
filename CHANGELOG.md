@@ -2,6 +2,21 @@
 
 All notable changes to Peculium are documented in this file.
 
+## [0.4.0] - 2026-12-29
+
+Milestone 4: Budget Insights, Trends & Search.
+
+### Added
+- `LedgerEntry` index on `date` (`ledger_entry_date_idx`) in `ledger/models.py` and migration `0004_ledgerentry_ledger_entry_date_idx.py`.
+- Read-only `ledger/insights.py` with UTC calendar period resolution (`month`, `last_3m`, `last_6m`, `last_12m`, `ytd`, `custom`), `period_summary` (external income, external spending, net savings/shortfall, savings rate, period-over-period deltas, per-bucket breakdown including archived accounts/buckets and excluding internal transfers), `monthly_cashflow_trend`, `bucket_trend` (including transfers in closing balances), and transfer-deduplicated `search_ledger_entries` (composable text, account, bucket, type, date range, user, and archive-scope filters with full-match summary totals and directional `amount_mode`).
+- `ledger.selectors.archive_read_model` returning archived bank accounts and archived buckets with balances, snapshot gaps, negative-balance warnings, activity counts, and `can_delete`.
+- Pure-Python `Decimal` inline SVG chart builders (`web/charts.py`) and accessible template partials (`chart_cashflow.html`, `chart_bucket_spending.html`, `chart_bucket_balance.html`) styled with light/dark CSS custom properties and zero JS charting libraries.
+- `InsightsFilterForm` and `TransactionSearchForm` in `web/forms.py`.
+- Routes, views, and templates for `/insights/`, `/transactions/` (with HTMX partial swap via `web/templates/web/partials/transaction_search_results.html` and pagination preserving query parameters), `/archive/`, and spending/balance trend charts (6m/12m toggle) on `/buckets/<pk>/`.
+- Navigation links (`Insights`, `History`, `Archive`) in `web/templates/web/base.html`, quick links in `dashboard.html` and `account_detail.html`, and responsive light/dark styles in `web/static/css/peculium.css`.
+- Safe `next` redirect support on `account_unarchive_view`, `account_delete_view`, `bucket_unarchive_view`, and `bucket_delete_view` so `/archive/` actions return cleanly to `/archive/`.
+- Tests: `ledger/tests/test_insights.py`, `ledger/tests/test_search.py`, `web/tests/test_charts.py`, and `web/tests/test_insights_and_search.py`.
+
 ## [0.3.0] - 2026-12-29
 
 Milestone 3: Recurring Transactions & On-Demand Templates.

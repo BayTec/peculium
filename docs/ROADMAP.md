@@ -6,22 +6,22 @@ Milestones are numbered starting at **Milestone 1** and map directly to pre-1.0 
 
 All requirements, invariants, and build details are defined in [SPEC.md](SPEC.md).
 
-## Current Status (`0.3.0`)
+## Current Status (`0.4.0`)
 
-Milestone 3 (`0.3.0`) is complete with on-demand templates, UTC recurring rules (external and internal transfers), idempotent manual/automatic posting, a background UTC scheduler loop, and a display-timezone settings UI on top of the `ledger/` domain core, `web/` UI, snapshots/reconciliation, and Horreum-style Docker Compose deployment:
-- `BankAccount`, `Bucket` (no forced `Unallocated/Available` bucket), signed `LedgerEntry`, `ActualBankBalanceSnapshot`, `DisplayTimezonePreference`, `TransactionTemplate`, `RecurringRule`, and `RecurringOccurrence`.
-- Pure UTC calendar recurrence helpers (`ledger/recurrence.py`) with anchored month-end (`Jan 31 -> Feb 28/29 -> Mar 31`) and leap-day (`Feb 29 -> Feb 28 -> Feb 29`) logic, `end_date`, and O(1) schedule validation.
-- Services for template CRUD/execution (with optional tweaks), recurring rule CRUD (future-only edits, pause/resume/delete preserving posted entries), shared DB-constraint-guarded idempotent `post_recurring_occurrence` / `skip_recurring_occurrence`, and `run_due_automatic_rules` chronological catch-up runner.
-- `run_recurring_scheduler` management command invoked by the optional POSIX background loop in `docker/entrypoint.sh` (`RECURRING_SCHEDULER_ENABLED=true`, `RECURRING_SCHEDULER_INTERVAL_SECONDS=300`, `00:00 UTC` due cutoff, full catch-up).
-- `web/` UI for `/templates/` (create/edit/delete/run with tweaks), `/recurring/` (due manual Post/Skip list, rule CRUD, pause/resume/delete, history), `/settings/` (presentation-only display timezone), and `display_datetime` template rendering.
+Milestone 4 (`0.4.0`) is complete with budget insights, spending/balance trends, server-rendered inline SVG charts, composable transaction search/filtering, and a dedicated archive view on top of the `ledger/` domain core, `web/` UI, snapshots/reconciliation, templates, UTC recurring rules, display-timezone UI, and Horreum-style Docker Compose deployment:
+- `LedgerEntry` `date` index (`ledger_entry_date_idx`) for fast period queries and filtering.
+- Read-only `ledger/insights.py` with UTC calendar period resolution (`month`, `last_3m`, `last_6m`, `last_12m`, `ytd`, `custom`), `period_summary` (external income, external spending, net savings/shortfall, savings rate, period-over-period deltas, per-bucket breakdown), `monthly_cashflow_trend`, `bucket_trend` (including transfers in closing balances), and transfer-deduplicated `search_ledger_entries`.
+- `ledger.selectors.archive_read_model` surfacing archived accounts/buckets with balances, negative warnings, snapshot gaps, counts, and empty-delete eligibility.
+- Pure-Python `Decimal` inline SVG chart builders (`web/charts.py`) and accessible template partials (`chart_cashflow.html`, `chart_bucket_spending.html`, `chart_bucket_balance.html`) with light/dark CSS custom properties and zero JS charting libraries.
+- `web/` UI for `/insights/` (period presets, summary cards, monthly cashflow SVG + table, per-bucket breakdown, bucket trend inspector), `/transactions/` (full-match summary, multi-filter form, HTMX partial swap, pagination preserving query params), `/archive/` (archived accounts & buckets with inline Unarchive/Delete returning to `/archive/`), and trend charts on `/buckets/<pk>/`.
 
 | Milestone | Version | Status | Focus |
 | --- | --- | --- | --- |
 | **Milestone 1** | `0.1.0` | **Done** | Web UI, household setup/auth & Horreum-style Docker Compose |
 | **Milestone 2** | `0.2.0` | **Done** | Actual bank balance snapshots, history/rollback & gap adjustment |
 | **Milestone 3** | `0.3.0` | **Done** | Recurring transactions (external & transfers) & on-demand templates |
-| **Milestone 4** | `0.4.0` | **Next** | Budget insights, spending trends & search/filtering |
-| **Milestone 5** | `0.5.0` | Planned | Installable PWA & mobile polish |
+| **Milestone 4** | `0.4.0` | **Done** | Budget insights, spending trends & search/filtering |
+| **Milestone 5** | `0.5.0` | **Next** | Installable PWA & mobile polish |
 | **Milestone 6** | `0.6.0` | Planned | Backups, exports, CI & public repo prep |
 
 ---

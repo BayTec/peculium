@@ -1,0 +1,36 @@
+<div class="chart-wrap">
+  <svg viewBox="{{ chart.view_box }}" role="img" aria-label="Monthly bucket external spending bar chart" class="chart-svg">
+    {% for tick in chart.y_ticks %}
+    <line x1="{{ chart.plot_left }}" y1="{{ tick.y }}" x2="{{ chart.plot_right }}" y2="{{ tick.y }}" class="chart-grid-line" />
+    <text x="{{ chart.plot_left }}" y="{{ tick.y }}" dx="-8" dy="4" text-anchor="end" class="chart-axis-text">{{ tick.label }}</text>
+    {% endfor %}
+
+    <line x1="{{ chart.plot_left }}" y1="{{ chart.baseline_y }}" x2="{{ chart.plot_right }}" y2="{{ chart.baseline_y }}" class="chart-baseline" />
+
+    {% for bar in chart.bars %}
+      {% if bar.height != "0.0" %}
+      <rect x="{{ bar.x }}" y="{{ bar.y }}" width="{{ bar.width }}" height="{{ bar.height }}" rx="2" class="chart-bar-spending">
+        <title>{{ bar.full_label }} — Spending: {{ bar.formatted }}</title>
+      </rect>
+      {% endif %}
+      {% if bar.show_label %}
+      <text x="{{ bar.label_x }}" y="{{ chart.label_y }}" text-anchor="middle" class="chart-axis-text">{{ bar.label }}</text>
+      {% endif %}
+    {% endfor %}
+
+    {% if chart.average_line_y %}
+    <line x1="{{ chart.plot_left }}" y1="{{ chart.average_line_y }}" x2="{{ chart.plot_right }}" y2="{{ chart.average_line_y }}" class="chart-avg-line">
+      <title>Window average: {{ chart.average_formatted }}</title>
+    </line>
+    {% endif %}
+  </svg>
+  <div class="chart-legend" aria-hidden="true">
+    <span class="chart-legend-item"><span class="chart-swatch chart-swatch-spending"></span>External spending</span>
+    {% if chart.average_formatted %}
+    <span class="chart-legend-item"><span class="chart-swatch-line chart-swatch-avg"></span>Average ({{ chart.average_formatted }}/mo)</span>
+    {% endif %}
+  </div>
+  {% if not chart.has_data %}
+  <p class="chart-empty-note">No external spending recorded in this window.</p>
+  {% endif %}
+</div>

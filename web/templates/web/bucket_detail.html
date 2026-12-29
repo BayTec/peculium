@@ -52,7 +52,51 @@
 
   <section class="card">
     <div class="card-header">
+      <div>
+        <h2 class="card-title">Spending &amp; balance trend</h2>
+        <p class="text-xs text-muted">{{ trend_months }}-month UTC window · Avg spending {{ trend.average_monthly_spending|eur }}/mo</p>
+      </div>
+      <div class="preset-pills" role="navigation" aria-label="Trend window">
+        <a href="{% url 'bucket_detail' bucket.pk %}?months=6" class="preset-pill {% if trend_months == 6 %}is-active{% endif %}">6m</a>
+        <a href="{% url 'bucket_detail' bucket.pk %}?months=12" class="preset-pill {% if trend_months == 12 %}is-active{% endif %}">12m</a>
+      </div>
+    </div>
+
+    <div class="card-section stack">
+      <div class="trend-stats">
+        <div class="trend-stat">
+          <span class="reconciliation-label">Avg monthly spending</span>
+          <span class="reconciliation-value tabular-nums">{{ trend.average_monthly_spending|eur }}</span>
+        </div>
+        <div class="trend-stat">
+          <span class="reconciliation-label">Latest vs. avg</span>
+          <span class="reconciliation-value tabular-nums {% if trend.latest_vs_average_delta > 0 %}amount-negative{% elif trend.latest_vs_average_delta < 0 %}amount-positive{% endif %}">
+            {{ trend.latest_vs_average_delta|signed_eur }}
+          </span>
+        </div>
+        <div class="trend-stat">
+          <span class="reconciliation-label">Min / Max closing bal.</span>
+          <span class="reconciliation-value tabular-nums">{{ trend.min_balance|eur }} / {{ trend.max_balance|eur }}</span>
+        </div>
+      </div>
+
+      <div class="trend-grid">
+        <div class="trend-panel">
+          <h3 class="trend-panel-title">Monthly external spending</h3>
+          {% include "web/partials/chart_bucket_spending.html" with chart=spending_chart %}
+        </div>
+        <div class="trend-panel">
+          <h3 class="trend-panel-title">Closing balance (incl. transfers)</h3>
+          {% include "web/partials/chart_bucket_balance.html" with chart=balance_chart %}
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-header">
       <h2 class="card-title">Bucket history</h2>
+      <a href="{% url 'transaction_search' %}?bucket={{ bucket.pk }}" class="text-sm link-muted">Filter in history</a>
     </div>
 
     {% if history_rows %}

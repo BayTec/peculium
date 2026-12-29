@@ -1,0 +1,344 @@
+{% extends "web/base.html" %}
+{% load money %}
+{% block title %}Insights · Peculium{% endblock %}
+{% block content %}
+<div class="stack-lg">
+  <div class="page-header-end">
+    <div class="page-header-main">
+      <p class="eyebrow">Budget insights (UTC)</p>
+      <h1 class="page-title">{{ period.label }}</h1>
+      <p class="text-sm text-muted tabular-nums">
+        {{ period.start_date|date:"Y-m-d" }} to {{ period.end_date|date:"Y-m-d" }}
+        {% if summary.has_comparison %}
+        · compared with {{ summary.compare_start|date:"Y-m-d" }} to {{ summary.compare_end|date:"Y-m-d" }}
+        {% endif %}
+      </p>
+    </div>
+
+    <div class="action-row">
+      <a href="{% url 'transaction_search' %}?date_from={{ period.start_date|date:'Y-m-d' }}&amp;date_to={{ period.end_date|date:'Y-m-d' }}" class="btn btn-secondary">Search period</a>
+      <a href="{% url 'transaction_create' %}" class="btn btn-primary">+ Transaction</a>
+    </div>
+  </div>
+
+  {% if filter_errors %}
+  <div class="alert alert-warning" role="alert">
+    <ul class="alert-list">
+      {% for error in filter_errors %}
+      <li>{{ error }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  <section class="card card-padded stack-sm" aria-label="Period selector">
+    <div class="insights-controls">
+      <div class="preset-pills" role="navigation" aria-label="Period presets">
+        {% for link in preset_links %}
+        <a href="{{ link.url }}" class="preset-pill {% if link.active %}is-active{% endif %}">{{ link.label }}</a>
+        {% endfor %}
+      </div>
+
+      {% if period.preset == "month" %}
+      <div class="month-nav">
+        <a href="{{ prev_month_url }}" class="btn btn-secondary btn-sm" aria-label="Previous month">← Prev</a>
+        <form method="get" action="{% url 'insights' %}" class="inline-month-form">
+          <input type="hidden" name="preset" value="month">
+          <input type="hidden" name="trend_months" value="{{ trend_months }}">
+          {% if request.GET.bucket %}<input type="hidden" name="bucket" value="{{ selected_bucket.pk }}">{% endif %}
+          <input type="month" name="month" value="{{ period.month_str }}" aria-label="Select month" class="input-compact">
+          <button type="submit" class="btn btn-secondary btn-sm">Go</button>
+        </form>
+        <a href="{{ next_month_url }}" class="btn btn-secondary btn-sm" aria-label="Next month">Next →</a>
+      </div>
+      {% endif %}
+    </div>
+
+    {% if period.preset == "custom" %}
+    <form method="get" action="{% url 'insights' %}" class="custom-period-form">
+      <input type="hidden" name="preset" value="custom">
+      <input type="hidden" name="trend_months" value="{{ trend_months }}">
+      {% if request.GET.bucket %}<input type="hidden" name="bucket" value="{{ selected_bucket.pk }}">{% endif %}
+      <div class="form-field">
+        <label for="id_custom_start" class="form-label">From</label>
+        <input id="id_custom_start" type="date" name="start_date" value="{{ period.start_date|date:'Y-m-d' }}" required>
+      </div>
+      <div class="form-field">
+        <label for="id_custom_end" class="form-label">To</label>
+        <input id="id_custom_end" type="date" name="end_date" value="{{ period.end_date|date:'Y-m-d' }}" required>
+      </div>
+      <div class="custom-period-action">
+        <button type="submit" class="btn btn-primary">Apply range</button>
+      </div>
+    </form>
+    {% endif %}
+  </section>
+
+  <section class="balance-summary" aria-label="Period summary">
+    <div class="balance-metric">
+      <p class="eyebrow">External income</p>
+      <p class="balance-metric-value tabular-nums amount-positive">{{ summary.external_income|eur }}</p>
+      {% if summary.has_comparison %}
+      <p class="balance-metric-meta tabular-nums">
+        <span class="delta-badge {% if summary.income_delta > 0 %}is-good{% elif summary.income_delta < 0 %}is-bad{% else %}is-flat{% endif %}">
+          {{ summary.income_delta|signed_eur }}
+        </span>
+        vs. previous ({{ summary.previous_income|eur }})
+      </p>
+      {% endif %}
+    </div>
+
+    <div class="balance-metric">
+      <p class="eyebrow">External spending</p>
+      <p class="balance-metric-value tabular-nums {% if summary.external_spending > 0 %}amount-negative{% endif %}">{{ summary.external_spending|eur }}</p>
+      {% if summary.has_comparison %}
+      <p class="balance-metric-meta tabular-nums">
+        <span class="delta-badge {% if summary.spending_delta < 0 %}is-good{% elif summary.spending_delta > 0 %}is-bad{% else %}is-flat{% endif %}">
+          {{ summary.spending_delta|signed_eur }}
+        </span>
+        vs. previous ({{ summary.previous_spending|eur }})
+      </p>
+      {% endif %}
+    </div>
+
+    <div class="balance-metric {% if summary.net_savings < 0 %}is-negative{% elif summary.net_savings > 0 %}is-matched{% endif %}">
+      <p class="eyebrow">
+        {% if summary.net_savings < 0 %}Net shortfall{% elif summary.net_savings > 0 %}Net savings{% else %}Net balance{% endif %}
+      </p>
+      <p class="balance-metric-value tabular-nums {% if summary.net_savings < 0 %}amount-negative{% elif summary.net_savings > 0 %}amount-positive{% endif %}">
+        {{ summary.net_savings|signed_eur }}
+      </p>
+      <p class="balance-metric-meta tabular-nums">
+        {% if summary.savings_rate is not None %}
+          Savings rate: <strong>{{ summary.savings_rate }}%</strong>
+        {% else %}
+          Savings rate: — (no external income)
+        {% endif %}
+        {% if summary.has_comparison %}
+          · <span class="delta-badge {% if summary.net_delta > 0 %}is-good{% elif summary.net_delta < 0 %}is-bad{% else %}is-flat{% endif %}">{{ summary.net_delta|signed_eur }}</span>
+        {% endif %}
+      </p>
+    </div>
+  </section>
+
+  <p class="text-xs text-muted">
+    Showing {{ summary.external_entry_count }} external entr{{ summary.external_entry_count|pluralize:"y,ies" }} (including archived accounts &amp; buckets).
+    {% if summary.transfer_count %}
+    {{ summary.transfer_count }} internal transfer{{ summary.transfer_count|pluralize }} in this period are excluded from income and spending.
+    {% else %}
+    Internal transfers never count as external income or spending.
+    {% endif %}
+  </p>
+
+  <section class="card">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Monthly income vs. spending</h2>
+        <p class="text-xs text-muted">
+          Avg income {{ cashflow.average_income|eur }}/mo · Avg spending {{ cashflow.average_spending|eur }}/mo
+        </p>
+      </div>
+      <div class="preset-pills" role="navigation" aria-label="Trend window">
+        {% for w in trend_window_links %}
+        <a href="{{ w.url }}" class="preset-pill {% if w.active %}is-active{% endif %}">{{ w.label }}</a>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="card-section">
+      {% include "web/partials/chart_cashflow.html" with chart=cashflow_chart %}
+    </div>
+
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Month</th>
+            <th class="text-right">Income</th>
+            <th class="text-right">Spending</th>
+            <th class="text-right">Net</th>
+            <th class="text-right col-hide-sm">Ending total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in cashflow.months %}
+          <tr>
+            <td class="nowrap">
+              <a href="{% url 'insights' %}?preset=month&amp;month={{ row.month_str }}&amp;trend_months={{ trend_months }}{% if request.GET.bucket %}&amp;bucket={{ selected_bucket.pk }}{% endif %}" class="link-hover-primary font-medium">{{ row.label }}</a>
+            </td>
+            <td class="text-right nowrap tabular-nums amount-positive">{{ row.external_income|eur }}</td>
+            <td class="text-right nowrap tabular-nums {% if row.external_spending > 0 %}amount-negative{% endif %}">{{ row.external_spending|eur }}</td>
+            <td class="text-right nowrap tabular-nums font-semibold {% if row.net_savings < 0 %}amount-negative{% elif row.net_savings > 0 %}amount-positive{% else %}amount-neutral{% endif %}">{{ row.net_savings|signed_eur }}</td>
+            <td class="text-right nowrap tabular-nums col-hide-sm {% if row.ending_system_total < 0 %}amount-negative{% endif %}">{{ row.ending_system_total|eur }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-header">
+      <h2 class="card-title">Spending &amp; income by bucket</h2>
+      <span class="text-xs text-muted">{{ summary.bucket_breakdown|length }} active in period</span>
+    </div>
+
+    {% if summary.bucket_breakdown %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Bucket</th>
+            <th class="text-right">Spending</th>
+            <th class="text-right col-hide-sm">Share</th>
+            {% if summary.has_comparison %}
+            <th class="text-right col-hide-sm">vs. Prev</th>
+            {% endif %}
+            <th class="text-right col-hide-sm">Income</th>
+            <th class="text-right">Current bal.</th>
+            <th class="text-right">Links</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in summary.bucket_breakdown %}
+          <tr>
+            <td>
+              <div class="gap-inline">
+                <a href="{% url 'bucket_detail' row.bucket_id %}" class="font-medium link-hover-primary">{{ row.account_name }} / {{ row.bucket_name }}</a>
+                {% if row.archived %}
+                <span class="badge badge-neutral badge-sm">Archived</span>
+                {% endif %}
+              </div>
+              <p class="entry-audit">{{ row.entry_count }} external entr{{ row.entry_count|pluralize:"y,ies" }}</p>
+            </td>
+            <td class="text-right nowrap tabular-nums font-semibold {% if row.external_spending > 0 %}amount-negative{% else %}amount-neutral{% endif %}">
+              {{ row.external_spending|eur }}
+            </td>
+            <td class="text-right nowrap tabular-nums text-muted col-hide-sm">
+              {% if row.external_spending > 0 %}{{ row.spending_share_pct }}%{% else %}—{% endif %}
+            </td>
+            {% if summary.has_comparison %}
+            <td class="text-right nowrap tabular-nums col-hide-sm">
+              <span class="delta-badge {% if row.spending_delta < 0 %}is-good{% elif row.spending_delta > 0 %}is-bad{% else %}is-flat{% endif %}">
+                {{ row.spending_delta|signed_eur }}
+              </span>
+            </td>
+            {% endif %}
+            <td class="text-right nowrap tabular-nums col-hide-sm {% if row.external_income > 0 %}amount-positive{% else %}amount-neutral{% endif %}">
+              {{ row.external_income|eur }}
+            </td>
+            <td class="text-right nowrap tabular-nums {% if row.current_balance < 0 %}amount-negative{% endif %}">
+              {{ row.current_balance|eur }}
+            </td>
+            <td class="text-right nowrap">
+              <div class="inline-actions">
+                <a href="{% url 'insights' %}?preset={{ period.preset }}&amp;trend_months={{ trend_months }}&amp;bucket={{ row.bucket_id }}{% if period.preset == 'month' %}&amp;month={{ period.month_str }}{% elif period.preset == 'custom' %}&amp;start_date={{ period.start_date|date:'Y-m-d' }}&amp;end_date={{ period.end_date|date:'Y-m-d' }}{% endif %}#bucket-trend" class="text-xs link-primary">Trend</a>
+                <a href="{% url 'transaction_search' %}?bucket={{ row.bucket_id }}&amp;date_from={{ period.start_date|date:'Y-m-d' }}&amp;date_to={{ period.end_date|date:'Y-m-d' }}" class="text-xs link-muted">History</a>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="card-empty">No external bucket activity in this period.</p>
+    {% endif %}
+  </section>
+
+  <section class="card" id="bucket-trend">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Per-bucket trend</h2>
+        {% if selected_bucket %}
+        <p class="text-xs text-muted">
+          {{ selected_bucket.bank_account.name }} / {{ selected_bucket.name }} · {{ trend_months }}-month window
+        </p>
+        {% endif %}
+      </div>
+
+      {% if all_buckets %}
+      <form method="get" action="{% url 'insights' %}#bucket-trend" class="bucket-picker-form">
+        <input type="hidden" name="preset" value="{{ period.preset }}">
+        <input type="hidden" name="trend_months" value="{{ trend_months }}">
+        {% if period.preset == "month" and period.month_str %}
+        <input type="hidden" name="month" value="{{ period.month_str }}">
+        {% elif period.preset == "custom" %}
+        <input type="hidden" name="start_date" value="{{ period.start_date|date:'Y-m-d' }}">
+        <input type="hidden" name="end_date" value="{{ period.end_date|date:'Y-m-d' }}">
+        {% endif %}
+        <select name="bucket" aria-label="Select bucket for trend" class="input-compact">
+          {% for b in all_buckets %}
+          <option value="{{ b.pk }}" {% if selected_bucket and b.pk == selected_bucket.pk %}selected{% endif %}>
+            {{ b.bank_account.name }} / {{ b.name }}{% if b.archived or b.bank_account.archived %} (archived){% endif %}
+          </option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="btn btn-secondary btn-sm">Inspect</button>
+      </form>
+      {% endif %}
+    </div>
+
+    {% if bucket_trend %}
+    <div class="card-section stack">
+      <div class="trend-stats">
+        <div class="trend-stat">
+          <span class="reconciliation-label">Avg monthly spending</span>
+          <span class="reconciliation-value tabular-nums">{{ bucket_trend.average_monthly_spending|eur }}</span>
+        </div>
+        <div class="trend-stat">
+          <span class="reconciliation-label">Latest vs. avg</span>
+          <span class="reconciliation-value tabular-nums {% if bucket_trend.latest_vs_average_delta > 0 %}amount-negative{% elif bucket_trend.latest_vs_average_delta < 0 %}amount-positive{% endif %}">
+            {{ bucket_trend.latest_vs_average_delta|signed_eur }}
+          </span>
+        </div>
+        <div class="trend-stat">
+          <span class="reconciliation-label">Min / Max closing bal.</span>
+          <span class="reconciliation-value tabular-nums">{{ bucket_trend.min_balance|eur }} / {{ bucket_trend.max_balance|eur }}</span>
+        </div>
+      </div>
+
+      <div class="trend-grid">
+        <div class="trend-panel">
+          <h3 class="trend-panel-title">Monthly external spending</h3>
+          {% include "web/partials/chart_bucket_spending.html" with chart=bucket_spending_chart %}
+        </div>
+        <div class="trend-panel">
+          <h3 class="trend-panel-title">Closing balance (incl. transfers)</h3>
+          {% include "web/partials/chart_bucket_balance.html" with chart=bucket_balance_chart %}
+        </div>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Month</th>
+            <th class="text-right">Ext. spending</th>
+            <th class="text-right col-hide-sm">Ext. income</th>
+            <th class="text-right col-hide-sm">Transfers net</th>
+            <th class="text-right">Closing balance</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in bucket_trend.months %}
+          <tr>
+            <td class="nowrap font-medium">{{ row.label }}</td>
+            <td class="text-right nowrap tabular-nums {% if row.external_spending > 0 %}amount-negative{% else %}amount-neutral{% endif %}">{{ row.external_spending|eur }}</td>
+            <td class="text-right nowrap tabular-nums col-hide-sm {% if row.external_income > 0 %}amount-positive{% else %}amount-neutral{% endif %}">{{ row.external_income|eur }}</td>
+            <td class="text-right nowrap tabular-nums col-hide-sm text-secondary">
+              +{{ row.transfers_in|eur }} / −{{ row.transfers_out|eur }}
+            </td>
+            <td class="text-right nowrap tabular-nums font-semibold {% if row.has_negative_balance %}amount-negative{% endif %}">{{ row.closing_balance|eur }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="card-empty">Create a bank account and bucket to inspect spending and balance trends.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

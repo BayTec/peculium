@@ -7,6 +7,7 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model, login, logout
 from django.contrib.auth.forms import AuthenticationForm
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Q
 from django.http import Http404
@@ -16,7 +17,7 @@ from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods, require_POST
 
-from ledger import selectors, services
+from ledger import insights, selectors, services
 from ledger.models import (
     ActualBankBalanceSnapshot,
     BankAccount,
@@ -26,6 +27,7 @@ from ledger.models import (
     RecurringRule,
     TransactionTemplate,
 )
+from web import charts
 from web.forms import (
     AccountForm,
     BankBalanceSnapshotForm,
@@ -35,9 +37,11 @@ from web.forms import (
     GapAdjustmentForm,
     HouseholdUserCreateForm,
     HouseholdUserPasswordForm,
+    InsightsFilterForm,
     RecurringRuleForm,
     SetupAdminForm,
     TemplateForm,
+    TransactionSearchForm,
     TransferForm,
     format_amount_input,
 )
@@ -407,7 +411,12 @@ def account_unarchive_view(request, pk):
     account = get_object_or_404(BankAccount, pk=pk)
     services.unarchive_account(account)
     messages.success(request, f"Account '{account.name}' restored from archive.")
-    return redirect("account_detail", pk=account.pk)
+    return _safe_redirect(
+        request,
+        request.POST.get("next") or "",
+        "account_detail",
+        pk=account.pk,
+    )
 
 
 @household_login_required
@@ -419,9 +428,18 @@ def account_delete_view(request, pk):
         services.delete_account(account)
     except ValidationError as exc:
         messages.error(request, " ".join(exc.messages))
-        return redirect("account_detail", pk=account.pk)
+        return _safe_redirect(
+            request,
+            request.POST.get("next") or "",
+            "account_detail",
+            pk=account.pk,
+        )
     messages.success(request, f"Account '{name}' deleted.")
-    return redirect("dashboard")
+    return _safe_redirect(
+        request,
+        request.POST.get("next") or "",
+        "dashboard",
+    )
 
 
 # --- Bank Balance Snapshots & Gap Reconciliation ---
@@ -621,6 +639,17 @@ def bucket_detail_view(request, pk):
     warnings = []
     if balance < 0:
         warnings.append("Overspending: bucket balance is negative.")
+    trend_months = 12 if request.GET.get("months") == "12" else 6
+    trend = insights.bucket_trend(
+        bucket,
+        months=trend_months,
+        currency=bucket.bank_account.currency,
+    )
+    spending_chart = charts.build_bucket_spending_chart(
+        trend["months"],
+        average_spending=trend["average_monthly_spending"],
+    )
+    balance_chart = charts.build_bucket_balance_chart(trend["months"])
     history_rows = selectors.bucket_history_rows(bucket)
     return render(
         request,
@@ -631,6 +660,10 @@ def bucket_detail_view(request, pk):
             "balance": balance,
             "warnings": warnings,
             "can_delete": selectors.can_delete_bucket(bucket),
+            "trend_months": trend_months,
+            "trend": trend,
+            "spending_chart": spending_chart,
+            "balance_chart": balance_chart,
             "history_rows": history_rows,
         },
     )
@@ -680,7 +713,12 @@ def bucket_unarchive_view(request, pk):
     bucket = get_object_or_404(Bucket, pk=pk)
     services.unarchive_bucket(bucket)
     messages.success(request, f"Bucket '{bucket.name}' restored from archive.")
-    return redirect("bucket_detail", pk=bucket.pk)
+    return _safe_redirect(
+        request,
+        request.POST.get("next") or "",
+        "bucket_detail",
+        pk=bucket.pk,
+    )
 
 
 @household_login_required
@@ -693,9 +731,19 @@ def bucket_delete_view(request, pk):
         services.delete_bucket(bucket)
     except ValidationError as exc:
         messages.error(request, " ".join(exc.messages))
-        return redirect("bucket_detail", pk=bucket.pk)
+        return _safe_redirect(
+            request,
+            request.POST.get("next") or "",
+            "bucket_detail",
+            pk=bucket.pk,
+        )
     messages.success(request, f"Bucket '{name}' deleted.")
-    return redirect("account_detail", pk=account_pk)
+    return _safe_redirect(
+        request,
+        request.POST.get("next") or "",
+        "account_detail",
+        pk=account_pk,
+    )
 
 
 # --- External Transactions ---
@@ -1447,3 +1495,254 @@ def settings_view(request):
             "now_utc": now_utc,
         },
     )
+
+
+# --- Budget Insights, Trends, Search & Archive ---
+
+@household_login_required
+@require_http_methods(["GET"])
+def insights_view(request):
+    form = InsightsFilterForm(request.GET or None)
+    preset = "month"
+    month_param = None
+    start_param = None
+    end_param = None
+    trend_months = 6
+    selected_bucket = None
+    filter_errors = []
+
+    if form.is_bound:
+        if form.is_valid():
+            preset = form.cleaned_data.get("preset") or "month"
+            month_param = form.cleaned_data.get("month") or None
+            start_param = form.cleaned_data.get("start_date")
+            end_param = form.cleaned_data.get("end_date")
+            trend_months = form.cleaned_data.get("trend_months") or 6
+            selected_bucket = form.cleaned_data.get("bucket")
+        else:
+            for field_errors in form.errors.values():
+                filter_errors.extend(field_errors)
+
+    try:
+        period = insights.resolve_period(
+            preset,
+            month=month_param,
+            start_date=start_param,
+            end_date=end_param,
+        )
+    except ValidationError as exc:
+        filter_errors.extend(exc.messages)
+        period = insights.resolve_period("month")
+
+    summary = insights.period_summary(
+        period["start_date"],
+        period["end_date"],
+        currency="EUR",
+        compare_start=period["compare_start"],
+        compare_end=period["compare_end"],
+    )
+
+    end_month = (period["end_date"].year, period["end_date"].month)
+    cashflow = insights.monthly_cashflow_trend(
+        end_month=end_month,
+        months=trend_months,
+        currency="EUR",
+    )
+    cashflow_chart = charts.build_cashflow_chart(cashflow["months"])
+
+    if selected_bucket is None:
+        if summary["bucket_breakdown"]:
+            selected_bucket = summary["bucket_breakdown"][0]["bucket"]
+        else:
+            selected_bucket = (
+                Bucket.objects.filter(bank_account__currency="EUR")
+                .select_related("bank_account")
+                .order_by("archived", "bank_account__name", "name", "pk")
+                .first()
+            )
+
+    bucket_trend_data = None
+    bucket_spending_chart = None
+    bucket_balance_chart = None
+    if selected_bucket is not None:
+        bucket_trend_data = insights.bucket_trend(
+            selected_bucket,
+            end_month=end_month,
+            months=trend_months,
+            currency="EUR",
+        )
+        bucket_spending_chart = charts.build_bucket_spending_chart(
+            bucket_trend_data["months"],
+            average_spending=bucket_trend_data["average_monthly_spending"],
+        )
+        bucket_balance_chart = charts.build_bucket_balance_chart(
+            bucket_trend_data["months"]
+        )
+
+    all_buckets = list(
+        Bucket.objects.filter(bank_account__currency="EUR")
+        .select_related("bank_account")
+        .order_by("archived", "bank_account__name", "name", "pk")
+    )
+
+    # Preserve trend_months and bucket across preset/month navigation links.
+    base_params = {"trend_months": str(trend_months)}
+    if request.GET.get("bucket") and selected_bucket is not None:
+        base_params["bucket"] = str(selected_bucket.pk)
+
+    prev_month_url = None
+    next_month_url = None
+    if period["preset"] == "month":
+        prev_month_url = f"{reverse('insights')}?{urlencode({**base_params, 'preset': 'month', 'month': period['prev_month']})}"
+        next_month_url = f"{reverse('insights')}?{urlencode({**base_params, 'preset': 'month', 'month': period['next_month']})}"
+
+    preset_links = []
+    for value, label in (
+        ("month", "Month"),
+        ("last_3m", "3M"),
+        ("last_6m", "6M"),
+        ("last_12m", "12M"),
+        ("ytd", "YTD"),
+        ("custom", "Custom"),
+    ):
+        link_params = {**base_params, "preset": value}
+        if value == "custom":
+            link_params["start_date"] = period["start_date"].isoformat()
+            link_params["end_date"] = period["end_date"].isoformat()
+        elif value == "month" and period["month_str"]:
+            link_params["month"] = period["month_str"]
+        preset_links.append(
+            {
+                "value": value,
+                "label": label,
+                "active": period["preset"] == value,
+                "url": f"{reverse('insights')}?{urlencode(link_params)}",
+            }
+        )
+
+    trend_window_links = []
+    for window in (6, 12):
+        w_params = {"preset": period["preset"], "trend_months": str(window)}
+        if period["preset"] == "month" and period["month_str"]:
+            w_params["month"] = period["month_str"]
+        elif period["preset"] == "custom":
+            w_params["start_date"] = period["start_date"].isoformat()
+            w_params["end_date"] = period["end_date"].isoformat()
+        if request.GET.get("bucket") and selected_bucket is not None:
+            w_params["bucket"] = str(selected_bucket.pk)
+        trend_window_links.append(
+            {
+                "months": window,
+                "label": f"{window}m",
+                "active": trend_months == window,
+                "url": f"{reverse('insights')}?{urlencode(w_params)}",
+            }
+        )
+
+    return render(
+        request,
+        "web/insights.html",
+        {
+            "form": form,
+            "filter_errors": filter_errors,
+            "period": period,
+            "summary": summary,
+            "cashflow": cashflow,
+            "cashflow_chart": cashflow_chart,
+            "selected_bucket": selected_bucket,
+            "all_buckets": all_buckets,
+            "bucket_trend": bucket_trend_data,
+            "bucket_spending_chart": bucket_spending_chart,
+            "bucket_balance_chart": bucket_balance_chart,
+            "trend_months": trend_months,
+            "preset_links": preset_links,
+            "trend_window_links": trend_window_links,
+            "prev_month_url": prev_month_url,
+            "next_month_url": next_month_url,
+            "base_params": base_params,
+        },
+    )
+
+
+@household_login_required
+@require_http_methods(["GET"])
+def transaction_search_view(request):
+    form = TransactionSearchForm(request.GET or None)
+    filter_errors = []
+    has_active_filters = False
+
+    if form.is_bound and not form.is_valid():
+        for field_errors in form.errors.values():
+            filter_errors.extend(field_errors)
+        result = {
+            "currency": "EUR",
+            "rows": [],
+            "summary": {
+                "total_count": 0,
+                "external_count": 0,
+                "transfer_count": 0,
+                "external_income": Decimal("0.00"),
+                "external_spending": Decimal("0.00"),
+                "net_external": Decimal("0.00"),
+            },
+        }
+        has_active_filters = True
+    else:
+        cleaned = form.cleaned_data if form.is_bound else {}
+        q = cleaned.get("q") or ""
+        account = cleaned.get("account")
+        bucket = cleaned.get("bucket")
+        entry_type = cleaned.get("entry_type") or "all"
+        date_from = cleaned.get("date_from")
+        date_to = cleaned.get("date_to")
+        created_by = cleaned.get("user")
+        archive_scope = cleaned.get("archive_scope") or "all"
+        has_active_filters = any(
+            [
+                bool(q),
+                account is not None,
+                bucket is not None,
+                entry_type != "all",
+                date_from is not None,
+                date_to is not None,
+                created_by is not None,
+                archive_scope != "all",
+            ]
+        )
+        result = insights.search_ledger_entries(
+            q=q,
+            account=account,
+            bucket=bucket,
+            entry_type=entry_type,
+            date_from=date_from,
+            date_to=date_to,
+            user=created_by,
+            archive_scope=archive_scope,
+            currency="EUR",
+        )
+
+    paginator = Paginator(result["rows"], 50)
+    page_obj = paginator.get_page(request.GET.get("page"))
+
+    query_params = request.GET.copy()
+    query_params.pop("page", None)
+    querystring_no_page = query_params.urlencode()
+
+    context = {
+        "form": form,
+        "filter_errors": filter_errors,
+        "has_active_filters": has_active_filters,
+        "summary": result["summary"],
+        "page_obj": page_obj,
+        "querystring_no_page": querystring_no_page,
+    }
+    if request.headers.get("HX-Request") == "true":
+        return render(request, "web/partials/transaction_search_results.html", context)
+    return render(request, "web/transaction_search.html", context)
+
+
+@household_login_required
+@require_http_methods(["GET"])
+def archive_view(request):
+    archive = selectors.archive_read_model(currency="EUR")
+    return render(request, "web/archive.html", {"archive": archive})

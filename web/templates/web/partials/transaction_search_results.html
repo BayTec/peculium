@@ -1,0 +1,143 @@
+{% load money %}
+<div class="stack">
+  {% if filter_errors %}
+  <div class="alert alert-warning" role="alert">
+    <ul class="alert-list">
+      {% for error in filter_errors %}
+      <li>{{ error }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  <div class="search-summary" role="status">
+    <div class="search-summary-item">
+      <span class="reconciliation-label">Matches</span>
+      <span class="search-summary-value tabular-nums">
+        {{ summary.total_count }}
+        <span class="text-xs text-muted font-normal">({{ summary.external_count }} ext. · {{ summary.transfer_count }} transfer{{ summary.transfer_count|pluralize }})</span>
+      </span>
+    </div>
+    <div class="search-summary-item">
+      <span class="reconciliation-label">Matched ext. income</span>
+      <span class="search-summary-value tabular-nums amount-positive">{{ summary.external_income|eur }}</span>
+    </div>
+    <div class="search-summary-item">
+      <span class="reconciliation-label">Matched ext. spending</span>
+      <span class="search-summary-value tabular-nums {% if summary.external_spending > 0 %}amount-negative{% endif %}">{{ summary.external_spending|eur }}</span>
+    </div>
+    <div class="search-summary-item">
+      <span class="reconciliation-label">Matched ext. net</span>
+      <span class="search-summary-value tabular-nums {% if summary.net_external < 0 %}amount-negative{% elif summary.net_external > 0 %}amount-positive{% endif %}">{{ summary.net_external|signed_eur }}</span>
+    </div>
+  </div>
+
+  <section class="card">
+    {% if page_obj.object_list %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Description</th>
+            <th class="col-hide-sm">Account / Bucket</th>
+            <th class="col-hide-sm">Type</th>
+            <th class="text-right">Amount</th>
+            <th class="text-right">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in page_obj.object_list %}
+          <tr>
+            <td class="nowrap text-muted tabular-nums">{{ row.date|date:"Y-m-d" }}</td>
+            <td>
+              {% if row.is_transfer %}
+              <p class="entry-title">
+                Transfer:
+                {% if row.source_bucket %}{{ row.source_account.name }} / {{ row.source_bucket.name }}{% endif %}
+                →
+                {% if row.destination_bucket %}{{ row.destination_account.name }} / {{ row.destination_bucket.name }}{% endif %}
+              </p>
+              {% else %}
+              <p class="entry-title">{{ row.label }}</p>
+              {% endif %}
+              {% if row.note %}<p class="entry-note">{{ row.note }}</p>{% endif %}
+              <p class="entry-audit">
+                {% if row.created_by %}by {{ row.created_by.username }}{% endif %}{% if row.updated_by %} · edited by {{ row.updated_by.username }}{% endif %}
+                {% if row.is_archived %} · <span class="badge badge-neutral badge-sm">Archived</span>{% endif %}
+              </p>
+            </td>
+            <td class="col-hide-sm text-secondary">
+              {% if row.is_transfer %}
+                {% if row.is_cross_account %}
+                <span class="text-xs">Cross-account</span>
+                {% else %}
+                <span class="text-xs text-muted">{{ row.source_account.name }} (same account)</span>
+                {% endif %}
+              {% else %}
+                <a href="{% url 'account_detail' row.account.pk %}" class="link-hover-primary">{{ row.account.name }}</a>
+                /
+                <a href="{% url 'bucket_detail' row.bucket.pk %}" class="link-hover-primary">{{ row.bucket.name }}</a>
+              {% endif %}
+            </td>
+            <td class="col-hide-sm nowrap">
+              {% if row.is_transfer %}
+              <span class="badge badge-neutral">Transfer</span>
+              {% elif row.entry_kind == "income" %}
+              <span class="badge badge-success">Income</span>
+              {% else %}
+              <span class="badge badge-warning">Expense</span>
+              {% endif %}
+            </td>
+            <td class="text-right nowrap font-semibold tabular-nums {% if row.is_transfer %}{% if row.display_amount < 0 %}amount-negative{% elif row.display_amount > 0 %}amount-positive{% else %}amount-neutral{% endif %}{% elif row.display_amount < 0 %}amount-negative{% else %}amount-positive{% endif %}">
+              {% if row.is_transfer %}
+                {% if row.amount_mode == "magnitude" %}
+                  ⇄ {{ row.transfer_amount|eur }}
+                {% elif row.amount_mode == "zero" %}
+                  {{ 0|eur }}
+                {% else %}
+                  {{ row.display_amount|signed_eur }}
+                {% endif %}
+              {% else %}
+                {{ row.display_amount|signed_eur }}
+              {% endif %}
+            </td>
+            <td class="text-right nowrap">
+              {% if row.is_transfer %}
+              <a href="{% url 'transfer_edit' row.transfer_group %}" class="text-xs link-primary">Edit</a>
+              {% else %}
+              <a href="{% url 'transaction_edit' row.entry.pk %}" class="text-xs link-primary">Edit</a>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% if page_obj.paginator.num_pages > 1 %}
+    <nav class="pagination" aria-label="Search results pages">
+      <p class="text-xs text-muted tabular-nums">
+        Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
+      </p>
+      <div class="action-row">
+        {% if page_obj.has_previous %}
+        <a href="?{% if querystring_no_page %}{{ querystring_no_page }}&amp;{% endif %}page={{ page_obj.previous_page_number }}" class="btn btn-secondary btn-sm">← Previous</a>
+        {% endif %}
+        {% if page_obj.has_next %}
+        <a href="?{% if querystring_no_page %}{{ querystring_no_page }}&amp;{% endif %}page={{ page_obj.next_page_number }}" class="btn btn-secondary btn-sm">Next →</a>
+        {% endif %}
+      </div>
+    </nav>
+    {% endif %}
+    {% else %}
+    <p class="card-empty">
+      {% if has_active_filters %}
+      No entries match the current filters.
+      {% else %}
+      No ledger entries recorded yet.
+      {% endif %}
+    </p>
+    {% endif %}
+  </section>
+</div>

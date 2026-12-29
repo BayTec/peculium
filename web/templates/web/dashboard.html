@@ -43,15 +43,18 @@
   <section class="stack">
     <div class="section-header">
       <h1 class="section-title">Bank accounts</h1>
-      {% if dashboard.archived_accounts %}
-        {% if show_archived %}
-        <a href="{% url 'dashboard' %}" class="text-sm link-primary">Hide archived</a>
-        {% else %}
-        <a href="{% url 'dashboard' %}?archived=1" class="text-sm link-muted">
-          Show archived ({{ dashboard.archived_accounts|length }})
-        </a>
+      <div class="action-row text-sm">
+        {% if dashboard.archived_accounts %}
+          {% if show_archived %}
+          <a href="{% url 'dashboard' %}" class="link-primary">Hide archived</a>
+          {% else %}
+          <a href="{% url 'dashboard' %}?archived=1" class="link-muted">
+            Show archived ({{ dashboard.archived_accounts|length }})
+          </a>
+          {% endif %}
         {% endif %}
-      {% endif %}
+        <a href="{% url 'archive' %}" class="link-muted">View archive</a>
+      </div>
     </div>
 
     {% if dashboard.active_accounts %}

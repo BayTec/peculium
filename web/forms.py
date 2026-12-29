@@ -10,6 +10,12 @@ from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.utils import timezone
 
+from ledger.insights import (
+    VALID_ARCHIVE_SCOPES,
+    VALID_ENTRY_TYPES,
+    VALID_PERIOD_PRESETS,
+    _parse_month_str,
+)
 from ledger.models import BankAccount, Bucket, RecurringRule, TransactionTemplate
 from ledger.timezones import validate_display_timezone
 from ledger.validations import (
@@ -645,3 +651,213 @@ class DisplayTimezoneForm(forms.Form):
 
     def clean_timezone(self):
         return validate_display_timezone(self.cleaned_data["timezone"])
+
+
+def _archive_account_label(account):
+    return f"{account.name} (archived)" if account.archived else account.name
+
+
+def _archive_bucket_label(bucket):
+    suffix = " (archived)" if (bucket.archived or bucket.bank_account.archived) else ""
+    return f"{bucket.bank_account.name} / {bucket.name}{suffix}"
+
+
+class _LabeledAccountChoiceField(forms.ModelChoiceField):
+    def label_from_instance(self, obj):
+        return _archive_account_label(obj)
+
+
+class _LabeledBucketChoiceField(forms.ModelChoiceField):
+    def label_from_instance(self, obj):
+        return _archive_bucket_label(obj)
+
+
+class InsightsFilterForm(forms.Form):
+    PRESET_CHOICES = [
+        ("month", "Month"),
+        ("last_3m", "Last 3 months"),
+        ("last_6m", "Last 6 months"),
+        ("last_12m", "Last 12 months"),
+        ("ytd", "Year to date"),
+        ("custom", "Custom range"),
+    ]
+    TREND_MONTH_CHOICES = [
+        ("6", "6 months"),
+        ("12", "12 months"),
+    ]
+
+    preset = forms.ChoiceField(
+        choices=PRESET_CHOICES,
+        required=False,
+        initial="month",
+    )
+    month = forms.CharField(
+        required=False,
+        label="Month",
+        widget=forms.TextInput(attrs={"type": "month"}),
+    )
+    start_date = forms.DateField(
+        required=False,
+        label="From",
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        input_formats=["%Y-%m-%d"],
+    )
+    end_date = forms.DateField(
+        required=False,
+        label="To",
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        input_formats=["%Y-%m-%d"],
+    )
+    trend_months = forms.ChoiceField(
+        choices=TREND_MONTH_CHOICES,
+        required=False,
+        initial="6",
+        label="Trend window",
+    )
+    bucket = _LabeledBucketChoiceField(
+        queryset=Bucket.objects.none(),
+        required=False,
+        empty_label="Top spending bucket",
+        label="Bucket trend",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["bucket"].queryset = (
+            Bucket.objects.select_related("bank_account")
+            .order_by("archived", "bank_account__name", "name", "pk")
+        )
+
+    def clean_preset(self):
+        value = (self.cleaned_data.get("preset") or "month").strip().lower()
+        if value not in VALID_PERIOD_PRESETS:
+            raise ValidationError("Unsupported period preset.")
+        return value
+
+    def clean_trend_months(self):
+        value = (self.cleaned_data.get("trend_months") or "6").strip()
+        if value not in ("6", "12"):
+            raise ValidationError("Trend window must be 6 or 12 months.")
+        return int(value)
+
+    def clean(self):
+        cleaned = super().clean()
+        preset = cleaned.get("preset") or "month"
+        month_raw = (cleaned.get("month") or "").strip()
+        start_date = cleaned.get("start_date")
+        end_date = cleaned.get("end_date")
+
+        if preset == "month" and month_raw:
+            try:
+                _parse_month_str(month_raw)
+            except ValidationError as exc:
+                self.add_error("month", exc.messages[0])
+            else:
+                cleaned["month"] = month_raw
+        elif preset == "custom":
+            if not start_date:
+                self.add_error("start_date", "Select a start date for a custom range.")
+            if not end_date:
+                self.add_error("end_date", "Select an end date for a custom range.")
+            if start_date and end_date and start_date > end_date:
+                self.add_error("end_date", "End date must be on or after the start date.")
+        return cleaned
+
+
+class TransactionSearchForm(forms.Form):
+    ENTRY_TYPE_CHOICES = [
+        ("all", "All types"),
+        ("expense", "Expenses (−)"),
+        ("income", "Income (+)"),
+        ("external", "External only"),
+        ("transfer", "Transfers only"),
+    ]
+    ARCHIVE_SCOPE_CHOICES = [
+        ("all", "All (active & archived)"),
+        ("active", "Active only"),
+        ("archived", "Archived only"),
+    ]
+
+    q = forms.CharField(
+        required=False,
+        label="Search",
+        widget=forms.TextInput(
+            attrs={
+                "placeholder": "Label, note, account, bucket…",
+                "autocomplete": "off",
+            }
+        ),
+    )
+    account = _LabeledAccountChoiceField(
+        queryset=BankAccount.objects.none(),
+        required=False,
+        empty_label="All accounts",
+        label="Account",
+    )
+    bucket = _LabeledBucketChoiceField(
+        queryset=Bucket.objects.none(),
+        required=False,
+        empty_label="All buckets",
+        label="Bucket",
+    )
+    entry_type = forms.ChoiceField(
+        choices=ENTRY_TYPE_CHOICES,
+        required=False,
+        initial="all",
+        label="Type",
+    )
+    date_from = forms.DateField(
+        required=False,
+        label="From",
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        input_formats=["%Y-%m-%d"],
+    )
+    date_to = forms.DateField(
+        required=False,
+        label="To",
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        input_formats=["%Y-%m-%d"],
+    )
+    user = forms.ModelChoiceField(
+        queryset=User.objects.none(),
+        required=False,
+        empty_label="All users",
+        label="Created by",
+    )
+    archive_scope = forms.ChoiceField(
+        choices=ARCHIVE_SCOPE_CHOICES,
+        required=False,
+        initial="all",
+        label="Archive",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["account"].queryset = BankAccount.objects.order_by(
+            "archived", "name", "pk"
+        )
+        self.fields["bucket"].queryset = (
+            Bucket.objects.select_related("bank_account")
+            .order_by("archived", "bank_account__name", "name", "pk")
+        )
+        self.fields["user"].queryset = User.objects.order_by("username", "pk")
+
+    def clean_entry_type(self):
+        value = (self.cleaned_data.get("entry_type") or "all").strip().lower()
+        if value not in VALID_ENTRY_TYPES:
+            raise ValidationError("Unsupported entry type.")
+        return value
+
+    def clean_archive_scope(self):
+        value = (self.cleaned_data.get("archive_scope") or "all").strip().lower()
+        if value not in VALID_ARCHIVE_SCOPES:
+            raise ValidationError("Unsupported archive scope.")
+        return value
+
+    def clean(self):
+        cleaned = super().clean()
+        date_from = cleaned.get("date_from")
+        date_to = cleaned.get("date_to")
+        if date_from and date_to and date_from > date_to:
+            self.add_error("date_to", "End date must be on or after the start date.")
+        return cleaned

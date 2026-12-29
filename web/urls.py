@@ -67,6 +67,7 @@ urlpatterns = [
     path("buckets/<int:pk>/unarchive/", views.bucket_unarchive_view, name="bucket_unarchive"),
     path("buckets/<int:pk>/delete/", views.bucket_delete_view, name="bucket_delete"),
     # External transactions
+    path("transactions/", views.transaction_search_view, name="transaction_search"),
     path("transactions/new/", views.transaction_create_view, name="transaction_create"),
     path("transactions/<int:pk>/edit/", views.transaction_edit_view, name="transaction_edit"),
     path("transactions/<int:pk>/delete/", views.transaction_delete_view, name="transaction_delete"),
@@ -105,6 +106,9 @@ urlpatterns = [
         views.recurring_occurrence_skip_view,
         name="recurring_occurrence_skip",
     ),
+    # Insights & Archive
+    path("insights/", views.insights_view, name="insights"),
+    path("archive/", views.archive_view, name="archive"),
     # Settings
     path("settings/", views.settings_view, name="settings"),
 ]

@@ -1,0 +1,163 @@
+{% extends "web/base.html" %}
+{% load money display_time %}
+{% block title %}Archive · Peculium{% endblock %}
+{% block content %}
+<div class="stack-lg">
+  <div class="page-header-end">
+    <div class="page-header-main">
+      <p class="eyebrow">Archive</p>
+      <h1 class="page-title">Archived accounts &amp; buckets</h1>
+      <p class="text-sm text-muted">
+        Archived accounts and buckets stay included in calculated account balances, system totals, and historical insights.
+      </p>
+    </div>
+
+    <div class="action-row">
+      <a href="{% url 'transaction_search' %}?archive_scope=archived" class="btn btn-secondary">Search archived history</a>
+      <a href="{% url 'dashboard' %}" class="btn btn-secondary">← Dashboard</a>
+    </div>
+  </div>
+
+  <section class="card">
+    <div class="card-header">
+      <div class="gap-inline">
+        <h2 class="card-title">Archived bank accounts</h2>
+        <span class="badge badge-neutral">{{ archive.archived_accounts|length }}</span>
+      </div>
+    </div>
+
+    {% if archive.archived_accounts %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Account</th>
+            <th class="text-right">Calculated</th>
+            <th class="text-right col-hide-sm">Actual / Gap</th>
+            <th class="text-right col-hide-sm">Activity</th>
+            <th class="text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in archive.archived_accounts %}
+          <tr>
+            <td>
+              <div class="gap-inline">
+                <a href="{% url 'account_detail' item.id %}" class="font-medium link-hover-primary">{{ item.name }}</a>
+                <span class="badge badge-neutral badge-sm">Archived</span>
+                {% if item.calculated_balance < 0 %}
+                <span class="badge badge-danger badge-sm">Overdraft</span>
+                {% endif %}
+              </div>
+            </td>
+            <td class="text-right nowrap font-semibold tabular-nums {% if item.calculated_balance < 0 %}amount-negative{% endif %}">
+              {{ item.calculated_balance|eur }}
+            </td>
+            <td class="text-right nowrap tabular-nums col-hide-sm">
+              {% if item.latest_snapshot %}
+                <span>{{ item.actual_balance|eur }}</span>
+                <span class="text-xs {% if item.gap == 0 %}amount-positive{% elif item.gap > 0 %}amount-positive{% else %}amount-negative{% endif %}">
+                  ({{ item.gap|signed_eur }})
+                </span>
+              {% else %}
+                <span class="text-muted">—</span>
+              {% endif %}
+            </td>
+            <td class="text-right nowrap text-xs text-muted col-hide-sm tabular-nums">
+              {{ item.bucket_count }} bucket{{ item.bucket_count|pluralize }} · {{ item.entry_count }} entr{{ item.entry_count|pluralize:"y,ies" }}
+            </td>
+            <td class="text-right nowrap">
+              <div class="inline-actions">
+                <a href="{% url 'transaction_search' %}?account={{ item.id }}" class="btn btn-secondary btn-sm">History</a>
+                <form method="post" action="{% url 'account_unarchive' item.id %}" class="inline-form">
+                  {% csrf_token %}
+                  <input type="hidden" name="next" value="{% url 'archive' %}">
+                  <button type="submit" class="btn btn-secondary btn-sm">Unarchive</button>
+                </form>
+                {% if item.can_delete %}
+                <form method="post" action="{% url 'account_delete' item.id %}" class="inline-form" onsubmit="return confirm('Delete empty account {{ item.name|escapejs }}?');">
+                  {% csrf_token %}
+                  <input type="hidden" name="next" value="{% url 'archive' %}">
+                  <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+                </form>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="card-empty">No archived bank accounts.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-header">
+      <div class="gap-inline">
+        <h2 class="card-title">Archived buckets</h2>
+        <span class="badge badge-neutral">{{ archive.archived_buckets|length }}</span>
+      </div>
+    </div>
+
+    {% if archive.archived_buckets %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Bucket</th>
+            <th class="text-right">Balance</th>
+            <th class="text-right col-hide-sm">Entries</th>
+            <th class="text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in archive.archived_buckets %}
+          <tr>
+            <td>
+              <div class="gap-inline">
+                <a href="{% url 'bucket_detail' item.id %}" class="font-medium link-hover-primary">{{ item.account.name }} / {{ item.name }}</a>
+                <span class="badge badge-neutral badge-sm">Archived</span>
+                {% if item.account_archived %}
+                <span class="badge badge-neutral badge-sm">Account archived</span>
+                {% endif %}
+                {% if item.balance < 0 %}
+                <span class="badge badge-warning badge-sm">Negative</span>
+                {% endif %}
+              </div>
+            </td>
+            <td class="text-right nowrap font-semibold tabular-nums {% if item.balance < 0 %}amount-negative{% endif %}">
+              {{ item.balance|eur }}
+            </td>
+            <td class="text-right nowrap text-xs text-muted col-hide-sm tabular-nums">
+              {{ item.entry_count }}
+            </td>
+            <td class="text-right nowrap">
+              <div class="inline-actions">
+                <a href="{% url 'transaction_search' %}?bucket={{ item.id }}" class="btn btn-secondary btn-sm">History</a>
+                <form method="post" action="{% url 'bucket_unarchive' item.id %}" class="inline-form">
+                  {% csrf_token %}
+                  <input type="hidden" name="next" value="{% url 'archive' %}">
+                  <button type="submit" class="btn btn-secondary btn-sm">Unarchive</button>
+                </form>
+                {% if item.can_delete %}
+                <form method="post" action="{% url 'bucket_delete' item.id %}" class="inline-form" onsubmit="return confirm('Delete empty bucket {{ item.name|escapejs }}?');">
+                  {% csrf_token %}
+                  <input type="hidden" name="next" value="{% url 'archive' %}">
+                  <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+                </form>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="card-empty">No archived buckets.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

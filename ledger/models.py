@@ -74,6 +74,9 @@ class LedgerEntry(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
+        indexes = [
+            models.Index(fields=["date"], name="ledger_entry_date_idx"),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=~models.Q(amount=0),

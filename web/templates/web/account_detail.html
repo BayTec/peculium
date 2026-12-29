@@ -275,6 +275,7 @@
     <div class="card-header">
       <h2 class="card-title">Account history</h2>
       <div class="action-row text-sm">
+        <a href="{% url 'transaction_search' %}?account={{ account.pk }}" class="link-muted">Search history</a>
         <a href="{% url 'transaction_create' %}" class="link-primary">+ Transaction</a>
         <a href="{% url 'transfer_create' %}" class="font-medium link-muted">⇄ Transfer</a>
       </div>
