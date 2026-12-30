@@ -88,3 +88,63 @@ class AccountAndBucketViewTests(TestCase):
         self.assertContains(detail, "-25,50€")
         self.assertContains(detail, "Overdraft")
         self.assertContains(detail, "Archived")
+
+    def test_zero_balance_bucket_does_not_render_negative_warning(self):
+        account = services.create_account(name="Trade Republic")
+        salary = services.create_bucket(bank_account=account, name="Salary")
+        housing = services.create_bucket(bank_account=account, name="Housing")
+
+        services.record_external_entry(
+            bucket=salary,
+            amount=Decimal("1153.57"),
+            label="Paycheck",
+            actor=self.user,
+        )
+        services.transfer_between_buckets(
+            source=salary,
+            destination=housing,
+            amount=Decimal("1153.57"),
+            note="initial adjustment",
+            actor=self.user,
+        )
+        services.transfer_between_buckets(
+            source=housing,
+            destination=salary,
+            amount=Decimal("1100.00"),
+            note="rebalance",
+            actor=self.user,
+        )
+        services.record_external_entry(
+            bucket=housing,
+            amount=Decimal("-53.57"),
+            label="Utilities",
+            actor=self.user,
+        )
+        services.record_external_entry(
+            bucket=salary,
+            amount=Decimal("-1100.00"),
+            label="Rent",
+            actor=self.user,
+        )
+
+        for url in (
+            reverse("bucket_detail", args=[housing.pk]),
+            reverse("account_detail", args=[account.pk]),
+            reverse("dashboard"),
+        ):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(response, "0,00€")
+            self.assertNotContains(response, "Negative balance")
+            self.assertNotContains(response, "Overspending: bucket balance is negative.")
+            self.assertNotContains(response, "Overdraft")
+            self.assertNotContains(response, "stat-value tabular-nums amount-negative")
+
+        services.archive_bucket(housing)
+        services.archive_account(account)
+        archive_resp = self.client.get(reverse("archive"))
+        self.assertEqual(archive_resp.status_code, 200)
+        self.assertContains(archive_resp, "0,00€")
+        self.assertNotContains(archive_resp, "Negative balance")
+        self.assertNotContains(archive_resp, "Overspending: bucket balance is negative.")
+        self.assertNotContains(archive_resp, "Overdraft")

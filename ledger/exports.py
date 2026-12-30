@@ -7,8 +7,6 @@ from datetime import datetime, timezone as datetime_timezone
 from decimal import Decimal
 from importlib import metadata as importlib_metadata
 
-from django.db.models import Sum
-
 from ledger import selectors
 from ledger.models import (
     ActualBankBalanceSnapshot,
@@ -28,7 +26,10 @@ DEFAULT_CURRENCY = "EUR"
 def _format_decimal(value):
     if value is None:
         return None
-    return f"{Decimal(value):.2f}"
+    normalized = Decimal(value).quantize(Decimal("0.01"))
+    if normalized == 0:
+        normalized = Decimal("0.00")
+    return f"{normalized:.2f}"
 
 
 def _format_decimal_csv(value):
@@ -56,20 +57,17 @@ def _app_version():
     try:
         return importlib_metadata.version("peculium")
     except importlib_metadata.PackageNotFoundError:
-        return "1.0.0"
+        return "1.0.1"
 
 
 def _account_balances_and_snapshots():
     account_totals = defaultdict(lambda: Decimal("0.00"))
     bucket_totals = defaultdict(lambda: Decimal("0.00"))
-    rows = (
-        LedgerEntry.objects.values("bucket_id", "bucket__bank_account_id")
-        .annotate(total=Sum("amount"))
-    )
-    for row in rows:
-        total = row["total"] if row["total"] is not None else Decimal("0.00")
-        bucket_totals[row["bucket_id"]] += total
-        account_totals[row["bucket__bank_account_id"]] += total
+    for bucket_id, account_id, amount in LedgerEntry.objects.values_list(
+        "bucket_id", "bucket__bank_account_id", "amount"
+    ):
+        bucket_totals[bucket_id] += amount
+        account_totals[account_id] += amount
 
     latest_snapshots = {}
     for snapshot in ActualBankBalanceSnapshot.objects.order_by("taken_at", "pk"):

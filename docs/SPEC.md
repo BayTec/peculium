@@ -1,6 +1,6 @@
 # Peculium Specification
 
-Status: **`1.0.0` (Milestone 6 complete)**. All v1 milestones are implemented and verified: the `ledger/` domain core (including insights, trends, transfer-deduplicated search, recent label suggestions, consistency-safe SQLite online backup/restore, and JSON/CSV/ZIP exports), `web/` UI, household auth, snapshots/reconciliation, templates, UTC recurring rules, display-timezone UI, archive view, installable PWA, mobile/desktop polish, Horreum-style Docker Compose deployment, GitHub Actions CI, and public repo documentation. See [ROADMAP.md](ROADMAP.md) for release history and unscheduled backlog.
+Status: **`1.0.1` (Milestone 6 complete)**. All v1 milestones are implemented and verified: the `ledger/` domain core (including insights, trends, transfer-deduplicated search, recent label suggestions, consistency-safe SQLite online backup/restore, and JSON/CSV/ZIP exports), `web/` UI, household auth, snapshots/reconciliation, templates, UTC recurring rules, display-timezone UI, archive view, installable PWA, mobile/desktop polish, Horreum-style Docker Compose deployment, GitHub Actions CI, and public repo documentation. See [ROADMAP.md](ROADMAP.md) for release history and unscheduled backlog.
 
 ## 1. Household, Accounts & Buckets
 
@@ -117,6 +117,7 @@ Status: **`1.0.0` (Milestone 6 complete)**. All v1 milestones are implemented an
 
 - **Transfer-group integrity:** Balanced two-leg completeness is enforced by services and detected by `audit_invariants`, not purely by SQLite constraints. Direct ORM writes can bypass group-level rules.
 - **SQLite numeric rounding:** Direct ORM writes to SQLite can round values like `Decimal("1.001")` to `1.00`; service and form validation is authoritative.
+- **SQLite `SUM()` floating-point drift:** SQLite executes SQL `SUM()` in IEEE-754 floating point, which can produce tiny nonzero residuals (such as `-6.39E-14`) for exact-zero balances; balance, total, and export selectors therefore sum Django's quantized `Decimal` column values in Python rather than using SQL `Sum("amount")`.
 - **Single writer:** SQLite runs with one writer/replica in deployment. Do not rely on `select_for_update()` for row locking in SQLite.
 
 ## 12. Unscheduled Backlog & Open Questions
@@ -127,6 +128,9 @@ Status: **`1.0.0` (Milestone 6 complete)**. All v1 milestones are implemented an
 - Bank integrations and statement imports (e.g., CSV, CAMT).
 - Read-only offline PWA mode (if later approved: no cached authenticated financial HTML by default, no silent offline POST queue).
 - Optional bucket target amounts / monthly budget caps.
+- Quick adjustment transfer on a negative bucket to zero it out from another chosen bucket (e.g., covering a negative living-expenses bucket from a salary bucket for the exact deficit at month-end).
+- One-step "clear / sweep bucket" transfer to move a bucket's entire remaining balance to another chosen bucket (e.g., sweeping leftover salary into savings at month-end, or emptying buckets to other accounts before closing/archiving an account).
+- Create on-demand templates or scheduled recurring rules directly from past external transactions or internal transfers.
 
 **Resolved in `1.0.0`:**
 1. License: **MIT License** (`Copyright (c) 2026 Felix Bay`).

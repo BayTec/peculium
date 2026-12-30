@@ -322,3 +322,71 @@ class InsightsSummaryAndTrendTests(TestCase):
         self.assertEqual(dec_row["transfers_out"], Decimal("20.00"))
         self.assertEqual(dec_row["closing_balance"], selectors.bucket_balance(self.groceries))
         self.assertEqual(trend["current_balance"], selectors.bucket_balance(self.groceries))
+
+    def test_insights_and_trends_avoid_sqlite_float_sum_drift(self):
+        # Pre-window entries summing to exact 0.00 (SQLite float SUM yields -6.39e-14).
+        services.record_external_entry(
+            bucket=self.groceries,
+            amount=Decimal("1153.57"),
+            label="Pre seed",
+            date=date(2026, 1, 10),
+        )
+        services.record_external_entry(
+            bucket=self.groceries,
+            amount=Decimal("-1100.00"),
+            label="Pre rent",
+            date=date(2026, 1, 11),
+        )
+        services.record_external_entry(
+            bucket=self.groceries,
+            amount=Decimal("-53.57"),
+            label="Pre utilities",
+            date=date(2026, 1, 12),
+        )
+        # In-window entries also summing to exact 0.00.
+        services.record_external_entry(
+            bucket=self.groceries,
+            amount=Decimal("1153.57"),
+            label="Dec seed",
+            date=date(2026, 12, 10),
+        )
+        services.record_external_entry(
+            bucket=self.groceries,
+            amount=Decimal("-1100.00"),
+            label="Dec rent",
+            date=date(2026, 12, 11),
+        )
+        services.record_external_entry(
+            bucket=self.groceries,
+            amount=Decimal("-53.57"),
+            label="Dec utilities",
+            date=date(2026, 12, 12),
+        )
+
+        summary = insights.period_summary(
+            date(2026, 12, 1),
+            date(2026, 12, 31),
+            currency="EUR",
+        )
+        row = next(r for r in summary["bucket_breakdown"] if r["bucket_id"] == self.groceries.pk)
+        self.assertEqual(row["current_balance"], Decimal("0.00"))
+        self.assertEqual(str(row["current_balance"]), "0.00")
+        self.assertFalse(row["current_balance"] < 0)
+        self.assertFalse(row["current_balance"].is_signed())
+
+        cashflow = insights.monthly_cashflow_trend(end_month=(2026, 12), months=6)
+        self.assertEqual(cashflow["opening_system_total"], Decimal("0.00"))
+        self.assertEqual(str(cashflow["opening_system_total"]), "0.00")
+        self.assertFalse(cashflow["opening_system_total"].is_signed())
+
+        trend = insights.bucket_trend(self.groceries, end_month=(2026, 12), months=6)
+        self.assertEqual(trend["opening_balance"], Decimal("0.00"))
+        self.assertEqual(str(trend["opening_balance"]), "0.00")
+        self.assertFalse(trend["opening_balance"].is_signed())
+        self.assertEqual(trend["current_balance"], Decimal("0.00"))
+        self.assertEqual(str(trend["current_balance"]), "0.00")
+        self.assertFalse(trend["current_balance"].is_signed())
+        self.assertEqual(trend["min_balance"], Decimal("0.00"))
+        self.assertEqual(trend["max_balance"], Decimal("0.00"))
+        for month_row in trend["months"]:
+            self.assertFalse(month_row["has_negative_balance"])

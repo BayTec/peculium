@@ -6,9 +6,9 @@ Milestones are numbered starting at **Milestone 1** and map directly to pre-1.0 
 
 All requirements, invariants, and build details are defined in [SPEC.md](SPEC.md).
 
-## Current Status (`1.0.0`)
+## Current Status (`1.0.1`)
 
-**Milestone 6 (`1.0.0`) is complete**, reaching the **`1.0.0`** production release on top of Milestones 1–5 (`ledger/` domain core, `web/` UI, household auth, snapshots/reconciliation, templates, UTC recurring rules, display-timezone UI, insights/trends/search, archive view, installable PWA, mobile/desktop polish, `/quick/` flow, and Horreum-style Docker Compose deployment):
+**`1.0.1`** ships a patch fix on top of **Milestone 6 (`1.0.0`)** eliminating SQLite IEEE-754 floating-point drift in balance/total aggregations by summing quantized `Decimal` values in Python. All Milestones 1–6 (`ledger/` domain core, `web/` UI, household auth, snapshots/reconciliation, templates, UTC recurring rules, display-timezone UI, insights/trends/search, archive view, installable PWA, mobile/desktop polish, `/quick/` flow, and Horreum-style Docker Compose deployment) are complete:
 - Consistency-safe SQLite online backup & restore (`ledger/backups.py`) with `0600` atomic writes, `PRAGMA integrity_check` + core table verification, retention pruning, stale `-wal`/`-shm` cleanup, `manage.py backup_db`, `manage.py restore_db` (with post-restore `audit_invariants`), and admin-only `POST /settings/backup/download/`.
 - Authenticated portable exports (`ledger/exports.py`) at `GET /exports/json/` (`schema_version: 1`) and `GET /exports/csv/?dataset=entries|snapshots|bundle` (`.zip` with all 7 CSV datasets), preserving exact 2-decimal EUR strings, transfer links/counterparties, archived items, templates, recurring rules/occurrences, and UTC ISO-8601 (`Z`) timestamps while excluding secrets and password hashes.
 - **Settings → Data export & backups** UI with export downloads for all household users and admin-only raw SQLite backup download.
@@ -115,3 +115,6 @@ Completing Milestone 6 promoted Peculium directly to **`1.0.0`** (user-approved 
 - Bank integrations and statement imports (e.g., CSV, CAMT).
 - Read-only offline PWA mode.
 - Optional bucket target amounts / monthly budget caps.
+- Quick adjustment transfer on a negative bucket to zero it out from another chosen bucket (e.g., covering a negative living-expenses bucket from a salary bucket for the exact deficit at month-end).
+- One-step "clear / sweep bucket" transfer to move a bucket's entire remaining balance to another chosen bucket (e.g., sweeping leftover salary into savings at month-end, or emptying buckets to other accounts before closing/archiving an account).
+- Create on-demand templates or scheduled recurring rules directly from past external transactions or internal transfers.

@@ -5,10 +5,9 @@ from datetime import date as date_type, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
-from django.db.models import Sum
 
 from ledger.models import LedgerEntry, utc_today
-from ledger.selectors import _fetch_transfer_legs_by_group, bucket_balance
+from ledger.selectors import _fetch_transfer_legs_by_group, _sum_decimal_amounts, bucket_balance
 from ledger.validations import validate_currency
 
 ZERO = Decimal("0.00")
@@ -25,10 +24,6 @@ _PRESET_MONTH_COUNTS = {
     "last_6m": 6,
     "last_12m": 12,
 }
-
-
-def _decimal_total(value):
-    return value if value is not None else ZERO
 
 
 def _month_bounds(year, month):
@@ -242,17 +237,13 @@ def period_summary(
         )
 
     bucket_ids = list(current_agg["by_bucket"].keys())
-    current_balances = {}
+    current_balances = defaultdict(lambda: ZERO)
     if bucket_ids:
-        current_balances = {
-            row["bucket_id"]: _decimal_total(row["total"])
-            for row in LedgerEntry.objects.filter(
-                bucket_id__in=bucket_ids,
-                bucket__bank_account__currency=currency,
-            )
-            .values("bucket_id")
-            .annotate(total=Sum("amount"))
-        }
+        for bucket_id, amount in LedgerEntry.objects.filter(
+            bucket_id__in=bucket_ids,
+            bucket__bank_account__currency=currency,
+        ).values_list("bucket_id", "amount"):
+            current_balances[bucket_id] += amount
 
     total_spending = current_agg["spending"]
     bucket_breakdown = []
@@ -360,11 +351,11 @@ def monthly_cashflow_trend(
     first_start, _ = _month_bounds(*keys[0])
     _, last_end = _month_bounds(*keys[-1])
 
-    opening_total = _decimal_total(
+    opening_total = _sum_decimal_amounts(
         LedgerEntry.objects.filter(
             bucket__bank_account__currency=currency,
             date__lt=first_start,
-        ).aggregate(total=Sum("amount"))["total"]
+        )
     )
 
     by_month = {
@@ -448,11 +439,11 @@ def bucket_trend(
     first_start, _ = _month_bounds(*keys[0])
     _, last_end = _month_bounds(*keys[-1])
 
-    opening_balance = _decimal_total(
+    opening_balance = _sum_decimal_amounts(
         LedgerEntry.objects.filter(
             bucket=bucket,
             date__lt=first_start,
-        ).aggregate(total=Sum("amount"))["total"]
+        )
     )
 
     by_month = {

@@ -1865,14 +1865,14 @@ def archive_view(request):
 
 # --- PWA Manifest, Service Worker & Quick Entry ---
 
-_PWA_SW_REVISION = "v1-0-0"
+_PWA_SW_REVISION = "v1-0-1"
 
 
 def _pwa_version():
     try:
         return importlib_metadata.version("peculium")
     except importlib_metadata.PackageNotFoundError:
-        return "1.0.0"
+        return "1.0.1"
 
 
 def _pwa_static_urls():

@@ -1,6 +1,6 @@
 # Deployment, Reverse Proxy, Backups & Restore Guide
 
-This guide covers running **Peculium `1.0.0`** in production with Docker Compose, placing it behind a TLS reverse proxy, automating consistency-safe SQLite backups, encrypting off-site copies, and restoring onto a fresh volume.
+This guide covers running **Peculium `1.0.x`** in production with Docker Compose, placing it behind a TLS reverse proxy, automating consistency-safe SQLite backups, encrypting off-site copies, and restoring onto a fresh volume.
 
 ---
 

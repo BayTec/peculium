@@ -2,7 +2,7 @@
 
 A self-hosted, household-oriented bank, money, and budget manager. Budgets are virtual **buckets** belonging to actual bank accounts, tracked in one signed EUR ledger (positive incoming, negative outgoing) where only external transactions change the total money in the system.
 
-**Status: `1.0.0` (Milestone 6 complete).** All v1 milestones are implemented and ready for self-hosted production use via Docker Compose.
+**Status: `1.0.1` (Milestone 6 complete).** All v1 milestones are implemented and ready for self-hosted production use via Docker Compose.
 
 ## Features
 
@@ -61,7 +61,7 @@ DEBUG=true .venv/bin/python manage.py runserver
 | Document | Purpose |
 | --- | --- |
 | [docs/SPEC.md](docs/SPEC.md) | Product rules, domain invariants, backup/export contract, and build/Docker spec. |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | Milestone & release history (`0.1.0`–`1.0.0`) and unscheduled backlog. |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Milestone & release history (`0.1.0`–`1.0.1`) and unscheduled backlog. |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Production deployment, reverse-proxy config, backups, encryption, and restore runbook. |
 | [SECURITY.md](SECURITY.md) | Vulnerability reporting and self-hosted security model. |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes per version. |

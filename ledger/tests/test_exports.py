@@ -235,3 +235,36 @@ class LedgerExportsTests(TestCase):
                 text = zf.read(name).decode("utf-8")
                 rows = list(csv.reader(io.StringIO(text)))
                 self.assertGreaterEqual(len(rows), 2, f"{name} should have header and data rows")
+
+    def test_exports_avoid_negative_zero_from_sqlite_float_sum(self):
+        zero_account = services.create_account(name="Zero Float Bank")
+        zero_bucket = services.create_bucket(bank_account=zero_account, name="Housing")
+        services.record_external_entry(
+            bucket=zero_bucket, amount=Decimal("1153.57"), label="Seed", actor=self.admin
+        )
+        services.record_external_entry(
+            bucket=zero_bucket, amount=Decimal("-1100.00"), label="Rent", actor=self.admin
+        )
+        services.record_external_entry(
+            bucket=zero_bucket, amount=Decimal("-53.57"), label="Utilities", actor=self.admin
+        )
+
+        payload = exports.export_ledger_json_payload()
+        self.assertEqual(payload["app_version"], "1.0.1")
+
+        acct_payload = next(
+            a for a in payload["bank_accounts"] if a["id"] == zero_account.pk
+        )
+        bucket_payload = next(
+            b for b in payload["buckets"] if b["id"] == zero_bucket.pk
+        )
+        self.assertEqual(acct_payload["calculated_balance_eur"], "0.00")
+        self.assertEqual(bucket_payload["balance_eur"], "0.00")
+
+        accounts_csv = list(csv.DictReader(io.StringIO(exports.export_accounts_csv())))
+        acct_row = next(r for r in accounts_csv if r["id"] == str(zero_account.pk))
+        self.assertEqual(acct_row["calculated_balance_eur"], "0.00")
+
+        buckets_csv = list(csv.DictReader(io.StringIO(exports.export_buckets_csv())))
+        bucket_row = next(r for r in buckets_csv if r["id"] == str(zero_bucket.pk))
+        self.assertEqual(bucket_row["balance_eur"], "0.00")

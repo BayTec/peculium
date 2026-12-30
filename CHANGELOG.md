@@ -2,6 +2,16 @@
 
 All notable changes to Peculium are documented in this file.
 
+## [1.0.1] - 2026-12-30
+
+### Fixed
+- Fixed SQLite IEEE-754 floating-point drift in SQL `Sum("amount")` balance and total aggregations (which could yield tiny negative decimals such as `-6.39E-14` for exact-zero buckets, triggering false negative-balance warnings/styling and `"-0.00"` exports) by summing Django's quantized `Decimal` column values in Python across `ledger/selectors.py`, `ledger/insights.py`, and `ledger/exports.py`.
+- Added defensive zero-sign normalization in `ledger/exports.py`'s `_format_decimal()`.
+- Added regression tests covering float-cancelling zero balances across `ledger/tests/test_balances.py`, `ledger/tests/test_insights.py`, `ledger/tests/test_exports.py`, and `web/tests/test_accounts_and_buckets.py`.
+
+### Changed
+- Bumped package version to `1.0.1` in `pyproject.toml`, updated `_PWA_SW_REVISION` (`v1-0-1`) and version fallbacks in `web/views.py` and `ledger/exports.py`, and updated docs (`README.md`, `docs/SPEC.md`, `docs/ROADMAP.md`, `docs/DEPLOYMENT.md`, `AGENTS.md`).
+
 ## [1.0.0] - 2026-12-29
 
 Milestone 6: Backups, Exports, CI & Public Repo Prep — **First stable v1 release**.

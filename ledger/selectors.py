@@ -3,7 +3,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Q
 
 from ledger import recurrence
 from ledger.models import (
@@ -19,8 +19,13 @@ from ledger.models import (
 from ledger.validations import validate_currency
 
 
-def _decimal_total(value):
-    return value if value is not None else Decimal("0.00")
+ZERO = Decimal("0.00")
+
+
+def _sum_decimal_amounts(queryset):
+    # SQLite executes SUM() in IEEE-754 floating point; summing Django's
+    # quantized Decimal column values in Python avoids float cancellation drift.
+    return sum(queryset.values_list("amount", flat=True), ZERO)
 
 
 def _bucket_referenced_by_templates_or_rules(bucket):
@@ -66,20 +71,22 @@ def can_delete_bucket(bucket):
 
 def bucket_balance(bucket, *, currency="EUR"):
     currency = validate_currency(currency)
-    total = LedgerEntry.objects.filter(
-        bucket=bucket,
-        bucket__bank_account__currency=currency,
-    ).aggregate(total=Sum("amount"))["total"]
-    return _decimal_total(total)
+    return _sum_decimal_amounts(
+        LedgerEntry.objects.filter(
+            bucket=bucket,
+            bucket__bank_account__currency=currency,
+        )
+    )
 
 
 def account_calculated_balance(account, *, currency="EUR"):
     currency = validate_currency(currency)
-    total = LedgerEntry.objects.filter(
-        bucket__bank_account=account,
-        bucket__bank_account__currency=currency,
-    ).aggregate(total=Sum("amount"))["total"]
-    return _decimal_total(total)
+    return _sum_decimal_amounts(
+        LedgerEntry.objects.filter(
+            bucket__bank_account=account,
+            bucket__bank_account__currency=currency,
+        )
+    )
 
 
 def account_latest_snapshot(account):
@@ -126,10 +133,11 @@ def account_snapshot_history(account):
 
 def system_total(*, currency="EUR"):
     currency = validate_currency(currency)
-    total = LedgerEntry.objects.filter(
-        bucket__bank_account__currency=currency,
-    ).aggregate(total=Sum("amount"))["total"]
-    return _decimal_total(total)
+    return _sum_decimal_amounts(
+        LedgerEntry.objects.filter(
+            bucket__bank_account__currency=currency,
+        )
+    )
 
 
 def bucket_read_model(bucket, *, currency="EUR"):
@@ -193,23 +201,19 @@ def dashboard_read_model(*, currency="EUR"):
         .order_by("name", "pk")
     )
 
-    bucket_totals = {
-        row["bucket_id"]: _decimal_total(row["total"])
-        for row in LedgerEntry.objects.filter(bucket__bank_account__currency=currency)
-        .values("bucket_id")
-        .annotate(total=Sum("amount"))
-    }
-    account_totals = {
-        row["bucket__bank_account_id"]: _decimal_total(row["total"])
-        for row in LedgerEntry.objects.filter(bucket__bank_account__currency=currency)
-        .values("bucket__bank_account_id")
-        .annotate(total=Sum("amount"))
-    }
-    accounts_with_entries = set(
-        LedgerEntry.objects.filter(bucket__bank_account__currency=currency)
-        .values_list("bucket__bank_account_id", flat=True)
-        .distinct()
-    )
+    bucket_totals = defaultdict(lambda: ZERO)
+    account_totals = defaultdict(lambda: ZERO)
+    buckets_with_entries = set()
+    accounts_with_entries = set()
+    total_system = ZERO
+    for bucket_id, account_id, amount in LedgerEntry.objects.filter(
+        bucket__bank_account__currency=currency
+    ).values_list("bucket_id", "bucket__bank_account_id", "amount"):
+        bucket_totals[bucket_id] += amount
+        account_totals[account_id] += amount
+        total_system += amount
+        buckets_with_entries.add(bucket_id)
+        accounts_with_entries.add(account_id)
     latest_snapshot_by_account = {}
     for snap in (
         ActualBankBalanceSnapshot.objects.filter(bank_account__currency=currency)
@@ -218,7 +222,6 @@ def dashboard_read_model(*, currency="EUR"):
     ):
         latest_snapshot_by_account.setdefault(snap.bank_account_id, snap)
     accounts_with_snapshots = set(latest_snapshot_by_account.keys())
-    buckets_with_entries = set(bucket_totals.keys())
 
     referenced_bucket_ids = set()
     for row in TransactionTemplate.objects.values_list(
@@ -308,7 +311,7 @@ def dashboard_read_model(*, currency="EUR"):
 
     return {
         "currency": currency,
-        "system_total": system_total(currency=currency),
+        "system_total": total_system,
         "active_accounts": active_accounts,
         "archived_accounts": archived_accounts,
         "has_negative_balances": bool(negative_warnings),
@@ -802,25 +805,20 @@ def archive_read_model(*, currency="EUR"):
         referenced_bucket_ids.update(pk for pk in row if pk is not None)
 
     account_ids = [a.pk for a in accounts]
-    account_totals = {}
-    account_entry_counts = {}
+    account_totals = defaultdict(lambda: ZERO)
+    account_entry_counts = defaultdict(int)
     account_bucket_counts = {}
     account_referenced_ids = set()
     latest_snapshot_by_account = {}
     accounts_with_snapshots = set()
 
     if account_ids:
-        for row in (
-            LedgerEntry.objects.filter(
-                bucket__bank_account_id__in=account_ids,
-                bucket__bank_account__currency=currency,
-            )
-            .values("bucket__bank_account_id")
-            .annotate(total=Sum("amount"), count=Count("id"))
-        ):
-            aid = row["bucket__bank_account_id"]
-            account_totals[aid] = _decimal_total(row["total"])
-            account_entry_counts[aid] = row["count"]
+        for aid, amount in LedgerEntry.objects.filter(
+            bucket__bank_account_id__in=account_ids,
+            bucket__bank_account__currency=currency,
+        ).values_list("bucket__bank_account_id", "amount"):
+            account_totals[aid] += amount
+            account_entry_counts[aid] += 1
 
         for row in (
             Bucket.objects.filter(bank_account_id__in=account_ids)
@@ -881,20 +879,15 @@ def archive_read_model(*, currency="EUR"):
         )
 
     bucket_ids = [b.pk for b in archived_bucket_objs]
-    bucket_totals = {}
-    bucket_entry_counts = {}
+    bucket_totals = defaultdict(lambda: ZERO)
+    bucket_entry_counts = defaultdict(int)
     if bucket_ids:
-        for row in (
-            LedgerEntry.objects.filter(
-                bucket_id__in=bucket_ids,
-                bucket__bank_account__currency=currency,
-            )
-            .values("bucket_id")
-            .annotate(total=Sum("amount"), count=Count("id"))
-        ):
-            bid = row["bucket_id"]
-            bucket_totals[bid] = _decimal_total(row["total"])
-            bucket_entry_counts[bid] = row["count"]
+        for bid, amount in LedgerEntry.objects.filter(
+            bucket_id__in=bucket_ids,
+            bucket__bank_account__currency=currency,
+        ).values_list("bucket_id", "amount"):
+            bucket_totals[bid] += amount
+            bucket_entry_counts[bid] += 1
 
     archived_buckets = []
     for bucket in archived_bucket_objs:

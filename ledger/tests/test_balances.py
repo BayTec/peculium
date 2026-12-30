@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 
-from ledger import services
+from ledger import selectors, services
 from ledger.invariants import find_invariant_violations
 from ledger.models import ActualBankBalanceSnapshot, BankAccount, Bucket, LedgerEntry
 
@@ -338,3 +338,113 @@ class BalanceAndSnapshotTests(TestCase):
         with self.assertRaises(ValidationError) as raised:
             services.revert_to_bank_balance_snapshot(unsaved)
         self.assertIn("snapshot", raised.exception.message_dict)
+
+    def test_zero_balance_avoids_sqlite_float_sum_drift(self):
+        account = services.create_account(name="Trade Republic")
+        salary = services.create_bucket(bank_account=account, name="Salary")
+        housing = services.create_bucket(bank_account=account, name="Housing")
+
+        # Housing gets +1153.57, -1100.00, -53.57 => exact 0.00 (SQLite float SUM gives -6.39e-14).
+        services.record_external_entry(
+            bucket=salary, amount=Decimal("1153.57"), label="Paycheck"
+        )
+        services.transfer_between_buckets(
+            source=salary,
+            destination=housing,
+            amount=Decimal("1153.57"),
+            note="initial adjustment",
+        )
+        services.transfer_between_buckets(
+            source=housing,
+            destination=salary,
+            amount=Decimal("1100.00"),
+            note="rebalance",
+        )
+        services.record_external_entry(
+            bucket=housing, amount=Decimal("-53.57"), label="Utilities"
+        )
+        services.record_external_entry(
+            bucket=salary, amount=Decimal("-1100.00"), label="Rent"
+        )
+
+        # Classic IEEE-754 cancellation: +0.10 + +0.20 - 0.30 == 0.00.
+        other_account = services.create_account(name="Pocket")
+        other_bucket = services.create_bucket(bank_account=other_account, name="Cash")
+        services.record_external_entry(
+            bucket=other_bucket, amount=Decimal("0.10"), label="Coin 1"
+        )
+        services.record_external_entry(
+            bucket=other_bucket, amount=Decimal("0.20"), label="Coin 2"
+        )
+        services.record_external_entry(
+            bucket=other_bucket, amount=Decimal("-0.30"), label="Snack"
+        )
+
+        for value in (
+            services.bucket_balance(housing),
+            services.bucket_balance(salary),
+            services.bucket_balance(other_bucket),
+            services.account_calculated_balance(account),
+            services.account_calculated_balance(other_account),
+            services.system_total(currency="EUR"),
+        ):
+            self.assertEqual(value, Decimal("0.00"))
+            self.assertEqual(str(value), "0.00")
+            self.assertFalse(value < 0)
+            self.assertFalse(value.is_signed())
+
+        housing_model = services.bucket_read_model(housing)
+        self.assertEqual(housing_model["balance"], Decimal("0.00"))
+        self.assertEqual(str(housing_model["balance"]), "0.00")
+        self.assertFalse(housing_model["balance"].is_signed())
+        self.assertEqual(housing_model["warnings"], [])
+
+        services.record_bank_balance_snapshot(
+            account=account, actual_balance=Decimal("0.00")
+        )
+        account_model = services.account_read_model(account)
+        self.assertEqual(account_model["calculated_balance"], Decimal("0.00"))
+        self.assertEqual(str(account_model["calculated_balance"]), "0.00")
+        self.assertFalse(account_model["calculated_balance"].is_signed())
+        self.assertEqual(account_model["gap"], Decimal("0.00"))
+        self.assertEqual(account_model["warnings"], [])
+        with self.assertRaises(ValidationError):
+            services.book_balance_gap_adjustment(account=account, bucket=housing)
+
+        dashboard = selectors.dashboard_read_model(currency="EUR")
+        self.assertEqual(dashboard["system_total"], Decimal("0.00"))
+        self.assertEqual(str(dashboard["system_total"]), "0.00")
+        self.assertFalse(dashboard["system_total"].is_signed())
+        self.assertFalse(dashboard["has_negative_balances"])
+        self.assertEqual(dashboard["negative_warnings"], [])
+        for acct_item in dashboard["active_accounts"]:
+            self.assertEqual(acct_item["calculated_balance"], Decimal("0.00"))
+            self.assertEqual(str(acct_item["calculated_balance"]), "0.00")
+            self.assertFalse(acct_item["calculated_balance"].is_signed())
+            self.assertEqual(acct_item["warnings"], [])
+            for b_item in acct_item["active_buckets"]:
+                self.assertEqual(b_item["balance"], Decimal("0.00"))
+                self.assertEqual(str(b_item["balance"]), "0.00")
+                self.assertFalse(b_item["balance"].is_signed())
+                self.assertEqual(b_item["warnings"], [])
+
+        services.archive_bucket(housing)
+        services.archive_account(account)
+        archive = selectors.archive_read_model(currency="EUR")
+        archived_acct = next(
+            a for a in archive["archived_accounts"] if a["id"] == account.pk
+        )
+        archived_bucket = next(
+            b for b in archive["archived_buckets"] if b["id"] == housing.pk
+        )
+        self.assertEqual(archived_acct["calculated_balance"], Decimal("0.00"))
+        self.assertEqual(str(archived_acct["calculated_balance"]), "0.00")
+        self.assertFalse(archived_acct["calculated_balance"].is_signed())
+        self.assertEqual(archived_acct["warnings"], [])
+        self.assertEqual(archived_acct["entry_count"], 7)
+
+        self.assertEqual(archived_bucket["balance"], Decimal("0.00"))
+        self.assertEqual(str(archived_bucket["balance"]), "0.00")
+        self.assertFalse(archived_bucket["balance"].is_signed())
+        self.assertEqual(archived_bucket["warnings"], [])
+        self.assertEqual(archived_bucket["entry_count"], 3)
